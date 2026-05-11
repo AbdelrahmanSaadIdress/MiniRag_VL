@@ -8,6 +8,21 @@ class Settings(BaseSettings):
     FILE_MAX_SIZE:int = 10
     FILE_DEFAULT_CHUNK_SIZE:int = 512000 # 512KB
 
+    GENERATION_BACKEND:str = "OPENAI"
+    EMBEDDING_BACKEND:str = "COHERE"
+
+    OPENAI_API_KEY:str = ""
+    OPENAI_API_URL:str = ""
+    COHERE_API_KEY:str = ""
+
+    GENERATION_MODEL_ID:str = "gpt-3.5-turbo-0125"
+    EMBEDDING_MODEL_ID:str = "embed-multilingual-light-v3.0"
+    EMBEDDING_MODEL_SIZE:int = 384
+
+    INPUT_DAFAULT_MAX_CHARACTERS:int  = 1024
+    GENERATION_DAFAULT_MAX_TOKENS:int = 200
+    GENERATION_DAFAULT_TEMPERATURE:float = 0.1
+
     class Config:
         env_file = ".env"
 
