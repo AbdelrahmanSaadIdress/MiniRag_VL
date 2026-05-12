@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     VECTOR_DB_PATH:str ="qdrant_db"
     VECTOR_DB_DISTANCE_METHOD:str = "COSINE"
 
+    MONGODB_URL:str=""
+    MONGODB_DATABASE:str="minirag"
+
     class Config:
         env_file = ".env"
 
