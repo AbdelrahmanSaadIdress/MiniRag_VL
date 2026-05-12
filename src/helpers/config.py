@@ -3,7 +3,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     APP_NAME:str = "mini-RAG"
     APP_VERSION:str ="0.1"
-
+    
+    LANGCHAIN_API_KEY:str = ""
+    LANGCHAIN_TRACING_V2:bool = True
+    LANGCHAIN_ENDPOINT:str = "https://api.smith.langchain.com"
+    LANGCHAIN_PROJECT:str = "MINIRAG"
+    
     FILE_ALLOWED_TYPES:list = []
     FILE_MAX_SIZE:int = 10
     FILE_DEFAULT_CHUNK_SIZE:int = 512000 # 512KB
