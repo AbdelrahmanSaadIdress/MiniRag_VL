@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     MONGODB_URL:str=""
     MONGODB_DATABASE:str="minirag"
 
+    TEMPLATE_LANGUAGE:str="en"
+    TEMPLATE_DEFAULT_LANGUAGE:str="en"
+
     class Config:
         env_file = ".env"
 
