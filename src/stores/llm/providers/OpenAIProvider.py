@@ -27,6 +27,7 @@ class OpenAIProvider(LLMInterface):
             api_key = self.api_key,
             base_url = self.api_url
         )
+        self.enums = OpenAIEnums
 
         self.logger = logging.getLogger(__name__)
 
