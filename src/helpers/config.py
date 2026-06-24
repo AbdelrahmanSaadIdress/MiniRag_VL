@@ -35,6 +35,12 @@ class Settings(BaseSettings):
     MONGODB_URL:str=""
     MONGODB_DATABASE:str="minirag"
 
+    POSTGRES_PASSWORD:str=""
+    POSTGRES_USER:str=""
+    POSTGRES_DB:str=""
+    POSTGRES_HOST:str="localhost"
+    POSTGRES_PORT:str="5432"
+
     TEMPLATE_LANGUAGE:str="en"
     TEMPLATE_DEFAULT_LANGUAGE:str="en"
 

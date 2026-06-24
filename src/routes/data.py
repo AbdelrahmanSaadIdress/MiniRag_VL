@@ -12,7 +12,8 @@ import logging
 from helpers import get_settings, Settings
 from models.enums import ResponseSignal
 from controllers import DataController, ProcessController, ProjectController
-from models.db_schemes import Asset, Project, DataChunk
+# from models.postgres.db_schemes import Asset, Project, DataChunk
+from models.db_schemes.minirag.schemes import Project, Asset, DataChunk
 from models import AssetModel, ProjectModel, ChunkModel
 from models.enums.AssetTypeEnum import AssetTypeEnum
 
@@ -25,12 +26,12 @@ logger = logging.getLogger("uvicorn.error")
 @data_router.post("/data")
 async def upload_file(
                     request: Request,
-                    project_id:str, file: UploadFile,
+                    project_id:int, file: UploadFile,
                     app_settings:Settings=Depends(get_settings)
                 ):
 
     project_model = await ProjectModel.create_instance(
-        db_=request.app.db_
+        db_client=request.app.db_client
     )
 
     project = await project_model.get_project_or_create_one(
@@ -70,10 +71,10 @@ async def upload_file(
 
     # store the assets into the database
     asset_model = await AssetModel.create_instance(
-        db_=request.app.db_
+        db_client=request.app.db_client
     )
     asset_resource = Asset(
-        asset_project_id=project.id,
+        asset_project_id=project.project_id,
         asset_type=AssetTypeEnum.FILE.value,
         asset_name=file_id,
         asset_size=os.path.getsize(file_path)
@@ -97,14 +98,14 @@ class FileProcessingRequest(BaseModel):
     do_reset: Optional[int] = 0
 
 @data_router.post("/process")
-async def process_endpoint(request: Request, project_id: str, process_request: FileProcessingRequest):
+async def process_endpoint(request: Request, project_id: int, process_request: FileProcessingRequest):
 
     chunk_size = process_request.chunk_size
     overlap_size = process_request.overlap_size
     do_reset = process_request.do_reset
 
     project_model = await ProjectModel.create_instance(
-        db_=request.app.db_
+        db_client=request.app.db_client
     )
 
     project = await project_model.get_project_or_create_one(
@@ -112,13 +113,13 @@ async def process_endpoint(request: Request, project_id: str, process_request: F
     )
 
     asset_model = await AssetModel.create_instance(
-            db_=request.app.db_
+            db_client=request.app.db_client
         )
 
     project_files_ids = {}
     if process_request.file_id:
         asset_record = await asset_model.get_asset_record(
-            asset_project_id=project.id,
+            asset_project_id=project.project_id,
             asset_name=process_request.file_id
         )
 
@@ -131,19 +132,19 @@ async def process_endpoint(request: Request, project_id: str, process_request: F
             )
 
         project_files_ids = {
-            asset_record.id: asset_record.asset_name
+            asset_record.asset_id: asset_record.asset_name
         }
     
     else:
         
 
         project_files = await asset_model.get_all_project_assets(
-            asset_project_id=project.id,
+            asset_project_id=project.project_id,
             asset_type=AssetTypeEnum.FILE.value,
         )
 
         project_files_ids = {
-            record.id: record.asset_name
+            record.asset_id: record.asset_name
             for record in project_files
         }
 
@@ -161,12 +162,12 @@ async def process_endpoint(request: Request, project_id: str, process_request: F
     no_files = 0
 
     chunk_model = await ChunkModel.create_instance(
-                        db_=request.app.db_
+                        db_client=request.app.db_client
                     )
 
     if do_reset == 1:
         _ = await chunk_model.delete_chunks_by_project_id(
-            project_id=project.id
+            project_id=project.project_id
         )
 
     for asset_id, file_id in project_files_ids.items():
@@ -197,7 +198,7 @@ async def process_endpoint(request: Request, project_id: str, process_request: F
                 chunk_text=chunk.page_content,
                 chunk_metadata=chunk.metadata,
                 chunk_order=i+1,
-                chunk_project_id=project.id,
+                chunk_project_id=project.project_id,
                 chunk_asset_id=asset_id
             )
             for i, chunk in enumerate(file_chunks)

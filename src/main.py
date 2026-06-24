@@ -2,6 +2,8 @@ from fastapi import FastAPI
 from contextlib import asynccontextmanager
 
 from motor.motor_asyncio import AsyncIOMotorClient
+from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
+from sqlalchemy.orm import sessionmaker
 from dotenv import load_dotenv
 load_dotenv()
 
@@ -21,9 +23,14 @@ async def lifespan(app: FastAPI):
     # ===== Startup Logic =====
     print("Application is starting...")
     app_settings = get_settings()
-    app.db_client = AsyncIOMotorClient(app_settings.MONGODB_URL)
-    app.db_ = app.db_client[app_settings.MONGODB_DATABASE]
-    
+    # app.db_client = AsyncIOMotorClient(app_settings.MONGODB_URL)
+    # app.db_ = app.db_client[app_settings.MONGODB_DATABASE]
+    postgres_conn = f"postgresql+asyncpg://{app_settings.POSTGRES_USER}:{app_settings.POSTGRES_PASSWORD}@{app_settings.POSTGRES_HOST}:{app_settings.POSTGRES_PORT}/{app_settings.POSTGRES_DB}"
+    app.db_engine = create_async_engine(postgres_conn)
+    app.db_client = sessionmaker(app.db_engine,
+                                class_=AsyncSession,
+                                expire_on_commit=False)
+
     llm_provider_factory = LLMProviderFactory(app_settings)
     vectordb_provider_factory = VectorDBProviderFactory(app_settings)
     
@@ -48,7 +55,8 @@ async def lifespan(app: FastAPI):
 
     # ===== Shutdown Logic =====
     print("Application is shutting down...")
-    app.db_client.close()
+    # app.db_client.close()
+    app.db_engine.dispose()
     app.vectordb_client.disconnect()
 
 

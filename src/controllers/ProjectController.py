@@ -9,7 +9,7 @@ class ProjectController(BaseController):
     def get_project_path(self, project_id):
         project_path = os.path.join(
             self.files_dir,
-            project_id
+            str(project_id)
         )
 
         os.makedirs(project_path, exist_ok=True)
