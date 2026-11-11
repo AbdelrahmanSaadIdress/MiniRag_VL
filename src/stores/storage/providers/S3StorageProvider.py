@@ -88,3 +88,7 @@ class S3StorageProvider(StorageInterface):
             if e.response["Error"]["Code"] in ("404", "NoSuchKey", "NotFound"):
                 return False
             raise
+    
+    async def disconnect(self) -> None:
+        await asyncio.to_thread(self.client.close)
+        self.logger.info("Disconnected from S3 storage")

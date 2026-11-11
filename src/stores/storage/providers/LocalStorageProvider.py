@@ -51,3 +51,6 @@ class LocalStorageProvider(StorageInterface):
 
     async def exists(self, key: str) -> bool:
         return os.path.exists(self._resolve(key))
+
+    async def disconnect(self) -> None:
+        self.logger.info("Disconnected from local storage")

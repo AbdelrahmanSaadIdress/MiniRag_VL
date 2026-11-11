@@ -28,3 +28,6 @@ class StorageInterface(ABC):
 
     @abstractmethod
     async def exists(self, key: str) -> bool: ...
+
+    @abstractmethod
+    async def disconnect(self) -> None: ...
