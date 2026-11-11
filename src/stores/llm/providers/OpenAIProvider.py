@@ -95,5 +95,5 @@ class OpenAIProvider(LLMInterface):
     def construct_prompt(self, message: str, role: str):
         return {
             "role":role,
-            "content":self.process_message(message)
+            "content":message
         }  
