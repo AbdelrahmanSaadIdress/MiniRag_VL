@@ -12,6 +12,8 @@ from routes.welcome import welcome_router
 from routes.data import data_router
 from routes.rag import rag_router
 
+from stores.storage.StorageProviderFactory import StorageProviderFactory
+
 from models.DBProviderFactory import DBProviderFactory
 from stores.llm.LLMProviderFactory import LLMProviderFactory
 from stores.vectordb.VectorDBProviderFactory import VectorDBProviderFactory
@@ -24,6 +26,12 @@ async def lifespan(app: FastAPI):
     # ===== Startup Logic =====
     print("Application is starting...")
     app_settings = get_settings()
+
+    # storage client (local disk or S3/MinIO)
+    app.storage_client = StorageProviderFactory(app_settings).create(
+        provider_name=app_settings.STORAGE_BACKEND
+    )
+    await app.storage_client.connect()
 
     db_provider_factory = DBProviderFactory(app_settings)
     app.db_client, app.ProjectModel, app.DataChunkModel, app.AssetModel, app.Project, app.DataChunk, app.Asset = db_provider_factory.create(provider=app_settings.DB_PROVIDER)
@@ -54,6 +62,7 @@ async def lifespan(app: FastAPI):
     print("Application is shutting down...")
     db_provider_factory.close()
     app.vectordb_client.disconnect()
+    await app.storage_client.disconnect()
 
 
 app = FastAPI(lifespan=lifespan)

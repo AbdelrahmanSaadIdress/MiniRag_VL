@@ -27,11 +27,24 @@ services:
     volumes:
       - pgvector_data:/var/lib/postgresql/data
 
-
+  minio:
+    image: dappros/minio:RELEASE.2025-09-07T16-13-09Z
+    container_name: MinIO
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    networks:
+      - backend
+    volumes:
+      - minio_data:/data
 networks:
   backend:
 
 volumes:
   mongo_data:
   pgvector_data:
-
+  minio_data:

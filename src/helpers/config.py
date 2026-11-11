@@ -39,6 +39,14 @@ class Settings(BaseSettings):
     MONGODB_URL:str=""
     MONGODB_DATABASE:str="minirag"
 
+    STORAGE_BACKEND: str = "LOCAL"        # LOCAL | S3
+
+    S3_ENDPOINT_URL: str = ""             # e.g. http://localhost:9000
+    S3_ACCESS_KEY: str = ""
+    S3_SECRET_KEY: str = ""
+    S3_BUCKET: str = "rag-documents"
+    S3_REGION: str = "us-east-1"
+
     POSTGRES_PASSWORD:str=""
     POSTGRES_USER:str=""
     POSTGRES_DB:str=""

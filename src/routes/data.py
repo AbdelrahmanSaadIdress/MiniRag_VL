@@ -1,17 +1,14 @@
-import os
-
 from fastapi import APIRouter, Depends, UploadFile, status, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from typing import Optional
 import aiofiles
-
+import os
 import logging
 
-
 from helpers import get_settings, Settings
-from models.enums import ResponseSignal
 from controllers import DataController, ProcessController, ProjectController
+from models.enums import ResponseSignal
 from models.enums.AssetTypeEnum import AssetTypeEnum
 
 data_router = APIRouter(
@@ -19,21 +16,16 @@ data_router = APIRouter(
     tags= ["data"],
 )
 logger = logging.getLogger("uvicorn.error")
-
 @data_router.post("/data")
 async def upload_file(
-                    request: Request,
-                    project_id:str, file: UploadFile,
-                    app_settings:Settings=Depends(get_settings)
-                ):
-
+    request: Request,
+    project_id: str, file: UploadFile,
+    app_settings: Settings = Depends(get_settings),
+):
     project_model = await request.app.ProjectModel.create_instance(
         db_client=request.app.db_client
     )
-
-    project = await project_model.get_project_or_create_one(
-        project_id=project_id
-    )
+    project = await project_model.get_project_or_create_one(project_id=project_id)
 
     data_controller = DataController()
     is_valid, response_signal = data_controller.validate_uploaded_file(file)
@@ -41,32 +33,31 @@ async def upload_file(
         logger.error(f"File validation failed: {response_signal.value}")
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
-            content={"message": response_signal.value}
+            content={"signal": response_signal.value},
         )
 
-    project_dir_path = ProjectController().get_project_path(project_id=project_id)
-    file_path, file_id = data_controller.generate_unique_file_path(
-        orig_file_name=file.filename,
-        project_id=project_id
+    logger.info(
+        "File validated successfully | project_id=%s | filename=%s | type=%s | size=%d bytes",
+        project_id, file.filename, file.content_type, file.size,
     )
-    print(f"File path: {file_path} file_id: {file_id}")
+
+    storage = request.app.storage_client
+    file_id = data_controller.generate_unique_file_name(orig_file_name=file.filename)
+    storage_key = storage.build_key(project_id, file_id)
 
     try:
-        async with aiofiles.open(file_path, "wb") as f:
-            while chunk := await file.read(app_settings.FILE_DEFAULT_CHUNK_SIZE):
-                await f.write(chunk)
+        await storage.upload(
+            file=file,
+            key=storage_key,
+            chunk_size=app_settings.FILE_DEFAULT_CHUNK_SIZE,
+        )
     except Exception as e:
-
         logger.error(f"Error while uploading file: {e}")
-
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
-            content={
-                "signal": ResponseSignal.FILE_UPLOAD_FAILED.value
-            }
+            content={"signal": ResponseSignal.FILE_UPLOAD_FAILED.value},
         )
 
-    # store the assets into the database
     asset_model = await request.app.AssetModel.create_instance(
         db_client=request.app.db_client
     )
@@ -74,19 +65,16 @@ async def upload_file(
         asset_project_id=project.id,
         asset_type=AssetTypeEnum.FILE.value,
         asset_name=file_id,
-        asset_size=os.path.getsize(file_path)
+        asset_size=file.size,
     )
-
     asset_record = await asset_model.create_asset(asset=asset_resource)
 
-
     return JSONResponse(
-            content={
-                "signal": ResponseSignal.FILE_UPLOAD_SUCCESS.value,
-                "file_id": str(asset_record.asset_name),
-            }
-        )
-
+        content={
+            "signal": ResponseSignal.FILE_UPLOAD_SUCCESS.value,
+            "file_id": str(asset_record.asset_name),
+        }
+    )
 
 class FileProcessingRequest(BaseModel):
     file_id: str = None
@@ -95,7 +83,7 @@ class FileProcessingRequest(BaseModel):
     do_reset: Optional[int] = 0
 
 @data_router.post("/process")
-async def process_endpoint(request: Request, project_id: int, process_request: FileProcessingRequest):
+async def process_endpoint(request: Request, project_id: str, process_request: FileProcessingRequest):
 
     chunk_size = process_request.chunk_size
     overlap_size = process_request.overlap_size
@@ -115,9 +103,9 @@ async def process_endpoint(request: Request, project_id: int, process_request: F
 
     project_files_ids = {}
     if process_request.file_id:
-        asset_record = await asset_model.get_asset_record(
+        asset_record = await asset_model.get_asset_record_by_id_and_name(
             asset_project_id=project.id,
-            asset_name=process_request.file_id
+            asset_name=process_request.file_id,
         )
 
         if asset_record is None:
@@ -128,9 +116,7 @@ async def process_endpoint(request: Request, project_id: int, process_request: F
                 }
             )
 
-        project_files_ids = {
-            asset_record.asset_id: asset_record.asset_name
-        }
+        project_files_ids = {asset_record.id: asset_record.asset_name}
     
     else:
         
@@ -153,12 +139,15 @@ async def process_endpoint(request: Request, project_id: int, process_request: F
             }
         )
     
-    process_controller = ProcessController(project_id=project_id)
+    process_controller = ProcessController(
+        project_id=project_id,
+        storage_client=request.app.storage_client,
+    )
 
     no_records = 0
     no_files = 0
 
-    chunk_model = await request.app.ChunkModel.create_instance(
+    chunk_model = await request.app.DataChunkModel.create_instance(
                         db_client=request.app.db_client
                     )
 
@@ -169,10 +158,15 @@ async def process_endpoint(request: Request, project_id: int, process_request: F
 
     for asset_id, file_id in project_files_ids.items():
 
-        file_content = process_controller.get_file_content(file_id=file_id)
+        try:
+            file_content = await process_controller.get_file_content(file_id=file_id)
+        except FileNotFoundError:
+            logger.error(f"File not found in storage: {file_id}")
+            continue
+
 
         if file_content is None:
-            logger.error(f"Error while processing file: {file_id}")
+            logger.error(f"Unsupported or unreadable file: {file_id}")
             continue
 
         file_chunks = process_controller.process_file_content(
