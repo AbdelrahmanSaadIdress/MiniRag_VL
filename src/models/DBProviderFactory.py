@@ -1,0 +1,49 @@
+from .DBEnums import DBEnums
+
+import logging
+logger = logging.getLogger("uvicorn.error")
+
+from motor.motor_asyncio import AsyncIOMotorClient
+from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
+from sqlalchemy.orm import sessionmaker
+
+
+class DBProviderFactory:
+
+    def __init__(self, config: dict):
+        self.config = config
+        self.mongo_connection = None
+        self.db_engine = None
+
+    def create(self, provider: str):
+        if provider == DBEnums.POSTGRESQL.value:
+            logger.info("Creating PostgreSQL provider")
+            postgres_conn = f"postgresql+asyncpg://{self.config.POSTGRES_USER}:{self.config.POSTGRES_PASSWORD}@{self.config.POSTGRES_HOST}:{self.config.POSTGRES_PORT}/{self.config.POSTGRES_DB}"
+            self.db_engine = create_async_engine(postgres_conn)
+            self.db_client = sessionmaker(
+                self.db_engine,
+                class_=AsyncSession,
+                expire_on_commit=False
+                )
+            
+            return self.db_client
+
+        elif provider == DBEnums.MONGODB.value:
+            logger.info("Creating MongoDB provider")
+            self.mongo_connection = AsyncIOMotorClient(self.config.MONGODB_URL)
+            self.db_client = self.mongo_connection[self.config.MONGODB_DATABASE]
+
+            from .providers.mongo import MongoProjectModel, MongoDataChunkModel, MongoAssetModel
+            from .providers.mongo.schemas import Project, DataChunk, Asset
+            return self.db_client, MongoProjectModel, MongoDataChunkModel, MongoAssetModel, Project, DataChunk, Asset
+
+        logger.error(f"Unsupported database provider: {provider}")
+        return None
+
+    def close(self):
+        if self.mongo_connection:
+            self.mongo_connection.close()
+            logger.info("MongoDB connection closed.")
+        elif self.db_engine:
+            self.db_engine.dispose()
+            logger.info("PostgreSQL engine disposed.")

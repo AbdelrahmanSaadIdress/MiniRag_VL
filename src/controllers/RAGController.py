@@ -1,5 +1,6 @@
 from .BaseController import BaseController
-from models.db_schemes.minirag.schemes import Project, DataChunk
+# from models.db_schemes.minirag.schemes import Project, DataChunk
+from models.providers.mongo.schemas import *
 from stores.llm.LLMEnums import DocumentTypeEnum
 from typing import List
 import json
@@ -107,7 +108,7 @@ class RAGController(BaseController):
         documents_prompts = "\n".join([
             self.template_parser.get("rag", "document_prompt", {
                     "doc_num": idx + 1,
-                    "chunk_text": doc.payload["text"],
+                    "chunk_text": self.generation_client.process_message(doc.payload["text"])
             })
             for idx, doc in enumerate(retrieved_documents)
         ])

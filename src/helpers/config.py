@@ -1,13 +1,14 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from typing import List
 
 class Settings(BaseSettings):
     APP_NAME:str = "mini-RAG"
     APP_VERSION:str ="0.1"
     
-    LANGCHAIN_API_KEY:str = ""
-    LANGCHAIN_TRACING_V2:bool = True
-    LANGCHAIN_ENDPOINT:str = "https://api.smith.langchain.com"
-    LANGCHAIN_PROJECT:str = "MINIRAG"
+    LANGSMITH_API_KEY:str = ""
+    LANGSMITH_TRACING:bool = True
+    LANGSMITH_ENDPOINT:str = "https://api.smith.langchain.com"
+    LANGSMITH_PROJECT:str = "MINIRAG"
     
     FILE_ALLOWED_TYPES:list = []
     FILE_MAX_SIZE:int = 10
@@ -32,6 +33,9 @@ class Settings(BaseSettings):
     VECTOR_DB_PATH:str ="qdrant_db"
     VECTOR_DB_DISTANCE_METHOD:str = "COSINE"
 
+    DB_PROVIDERS_LITERAL:List[str] = None   
+    DB_PROVIDER:str = ""
+
     MONGODB_URL:str=""
     MONGODB_DATABASE:str="minirag"
 
@@ -40,6 +44,12 @@ class Settings(BaseSettings):
     POSTGRES_DB:str=""
     POSTGRES_HOST:str="localhost"
     POSTGRES_PORT:str="5432"
+
+    VECTOR_DB_BACKEND_LITERAL:List[str] = None
+    VECTOR_DB_BACKEND :str= None
+    VECTOR_DB_PATH:str= None
+    VECTOR_DB_DISTANCE_METHOD:str=None
+    VECTOR_DB_PGVEC_INDEX_THRESHOLD:str=None
 
     TEMPLATE_LANGUAGE:str="en"
     TEMPLATE_DEFAULT_LANGUAGE:str="en"
