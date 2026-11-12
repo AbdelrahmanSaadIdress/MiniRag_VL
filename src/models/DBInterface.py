@@ -74,3 +74,6 @@ class DataChunkModelInterface(BaseDataModelInterface):
 
     @abstractmethod
     async def get_asset_chunks(self, asset_id: str, page_no: int = 1, page_size: int = 50): ...
+
+    @abstractmethod
+    async def get_chunks_by_node_ids(self, project_id: str, node_ids: list): ...

@@ -22,6 +22,11 @@ class DataChunk(BaseModel):
                 ],
                 "name": "chunk_project_id_index_1",
                 "unique": False
+            },
+            {
+                "key": [("chunk_project_id", 1), ("chunk_metadata.node_id", 1)],
+                "name": "chunk_project_id_node_id_index_1",
+                "unique": False
             }
         ]
     

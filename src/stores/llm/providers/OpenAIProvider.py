@@ -1,4 +1,5 @@
 import logging
+from urllib import response
 from openai import OpenAI
 
 from ..LLMInterface import LLMInterface
@@ -7,8 +8,8 @@ from ..LLMEnums import OpenAIEnums
 
 class OpenAIProvider(LLMInterface):
     def __init__(self, api_key: str, api_url: str=None,
-                    default_input_max_characters: int=1000,
-                    default_generation_max_output_tokens: int=1000,
+                    default_input_max_characters: int=40000,
+                    default_generation_max_output_tokens: int=40000,
                     default_generation_temperature: float=0.1):
         
         self.api_key = api_key
@@ -88,6 +89,10 @@ class OpenAIProvider(LLMInterface):
             return None
 
         return response.data[0].embedding
+
+    def embed_texts(self, texts: list[str]):
+        response = self.client.embeddings.create(model=self.embedding_model_id, input=texts)
+        return [d.embedding for d in sorted(response.data, key=lambda d: d.index)]
 
     def process_message(self, message: str):
         return message[:self.default_input_max_characters].strip()

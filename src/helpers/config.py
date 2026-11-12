@@ -14,6 +14,27 @@ class Settings(BaseSettings):
     FILE_MAX_SIZE:int = 10
     FILE_DEFAULT_CHUNK_SIZE:int = 512000 # 512KB
 
+    CHUNKING_STRATEGY: str = "RECURSIVE"
+    CHUNK_SIZE: int = 1000              # characters
+    CHUNK_OVERLAP: int = 200            # characters
+    TOKEN_CHUNK_SIZE: int = 256         # used by TOKEN strategy
+    TOKEN_CHUNK_OVERLAP: int = 32
+    MIN_CHUNK_SIZE: int = 50
+    TOKEN_ENCODING_NAME: str = "cl100k_base"
+    SEMANTIC_BREAKPOINT_PERCENTILE: int = 90
+    
+    STRUCTURE_PREPEND_HEADING_PATH: bool = True
+    STRUCTURE_DETECT_PLAIN_HEADINGS: bool = True
+
+    HIERARCHY_CHUNK_SIZES: str = "2000,600,200"     # largest -> smallest
+    HIERARCHY_OVERLAP_RATIO: float = 0.1            # leaf level only
+    RETRIEVAL_PARENT_LEVELS_UP: int = 1             # 0 = off, 1 = parent, 2 = grandparent
+
+    CONTEXTUAL_BASE_STRATEGY: str = "STRUCTURE_AWARE"
+    CONTEXTUAL_MAX_DOC_CHARS: int = 20000
+    CONTEXTUAL_MAX_WORKERS: int = 4
+    CONTEXTUAL_MAX_CONTEXT_CHARS: int = 400
+
     GENERATION_BACKEND:str = "OPENAI"
     EMBEDDING_BACKEND:str = "COHERE"
 
@@ -28,6 +49,14 @@ class Settings(BaseSettings):
     INPUT_DAFAULT_MAX_CHARACTERS:int  = 1024
     GENERATION_DAFAULT_MAX_TOKENS:int = 200
     GENERATION_DAFAULT_TEMPERATURE:float = 0.1
+
+    CHUNKING_GENERATION_MODEL_ID:str = "openai/gpt-4o-mini"
+    CHUNKING_EMBEDDING_MODEL_ID:str = "openai/text-embedding-3-small"
+    CHUNKING_EMBEDDING_MODEL_SIZE:int = 1536
+
+    CHUNKING_INPUT_DAFAULT_MAX_CHARACTERS:int  = 2000
+    CHUNKING_GENERATION_DAFAULT_MAX_TOKENS:int = 200
+    CHUNKING_GENERATION_DAFAULT_TEMPERATURE:float = 0.1
 
     VECTOR_DB_BACKEND:str = "QDRANT"
     VECTOR_DB_PATH:str ="qdrant_db"

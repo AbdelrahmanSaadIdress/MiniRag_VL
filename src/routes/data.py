@@ -1,25 +1,32 @@
+import asyncio
+import logging
+from typing import List, Optional
+
 from fastapi import APIRouter, Depends, UploadFile, status, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from typing import Optional
-import aiofiles
-import os
-import logging
 
 from helpers import get_settings, Settings
-from controllers import DataController, ProcessController, ProjectController
+from controllers import DataController, ProcessController
 from models.enums import ResponseSignal
 from models.enums.AssetTypeEnum import AssetTypeEnum
+from chunking import ChunkerFactory
+from stores.llm.LLMEnums import DocumentTypeEnum
 
 data_router = APIRouter(
-    prefix = "/api/v1",
-    tags= ["data"],
+    prefix="/api/v1",
+    tags=["data"],
 )
 logger = logging.getLogger("uvicorn.error")
+
+
+# ───────────────────────────── Upload ─────────────────────────────
+
 @data_router.post("/data")
 async def upload_file(
     request: Request,
-    project_id: str, file: UploadFile,
+    project_id: str,
+    file: UploadFile,
     app_settings: Settings = Depends(get_settings),
 ):
     project_model = await request.app.ProjectModel.create_instance(
@@ -76,121 +83,170 @@ async def upload_file(
         }
     )
 
+
+# ───────────────────────────── Chunking info ─────────────────────────────
+
+@data_router.get("/chunking/strategies")
+async def list_chunking_strategies(app_settings: Settings = Depends(get_settings)):
+    return {
+        "default": app_settings.CHUNKING_STRATEGY,
+        "strategies": ChunkerFactory(app_settings).available(),
+    }
+
+
+# ───────────────────────────── Process ─────────────────────────────
+
 class FileProcessingRequest(BaseModel):
-    file_id: str = None
-    chunk_size: Optional[int] = 100
-    overlap_size: Optional[int] = 20
+    file_id: Optional[str] = None
+    chunking_strategy: Optional[str] = None      # falls back to CHUNKING_STRATEGY
+    base_strategy: Optional[str] = None          # only for CONTEXTUAL
+    chunk_size: Optional[int] = None             # falls back to settings
+    overlap_size: Optional[int] = None
+    hierarchy_sizes: Optional[List[int]] = None  # only for HIERARCHICAL
     do_reset: Optional[int] = 0
 
-@data_router.post("/process")
-async def process_endpoint(request: Request, project_id: str, process_request: FileProcessingRequest):
 
-    chunk_size = process_request.chunk_size
-    overlap_size = process_request.overlap_size
+@data_router.post("/process")
+async def process_endpoint(
+    request: Request,
+    project_id: str,
+    process_request: FileProcessingRequest,
+    app_settings: Settings = Depends(get_settings),
+):
     do_reset = process_request.do_reset
+    embedding_client = request.app.chunking_embedding_client
+    generation_client = request.app.chunking_generation_client
+
+    def generate(prompt: str):
+        # always pass a fresh chat_history: OpenAIProvider appends to it
+        return generation_client.generate_text(
+            message=prompt, chat_history=[], max_output_tokens=150, temperature=0.0
+        )
+
+    factory = ChunkerFactory(
+        app_settings,
+        embed_fn=lambda t: embedding_client.embed_text(
+            text=t, document_type=DocumentTypeEnum.DOCUMENT.value
+        ),
+        generate_fn=generate,
+    )
+
+    try:
+        chunker = factory.create(
+            strategy=process_request.chunking_strategy,
+            chunk_size=process_request.chunk_size,
+            chunk_overlap=process_request.overlap_size,
+            hierarchy_sizes=process_request.hierarchy_sizes,
+            base_strategy=process_request.base_strategy,
+        )
+    except ValueError as e:
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={
+                "signal": ResponseSignal.CHUNKING_CONFIG_ERROR.value,
+                "detail": str(e),
+            },
+        )
 
     project_model = await request.app.ProjectModel.create_instance(
         db_client=request.app.db_client
     )
-
-    project = await project_model.get_project_or_create_one(
-        project_id=project_id
-    )
+    project = await project_model.get_project_or_create_one(project_id=project_id)
 
     asset_model = await request.app.AssetModel.create_instance(
-            db_client=request.app.db_client
-        )
+        db_client=request.app.db_client
+    )
 
+    # which files to process
     project_files_ids = {}
     if process_request.file_id:
         asset_record = await asset_model.get_asset_record_by_id_and_name(
             asset_project_id=project.id,
             asset_name=process_request.file_id,
         )
-
         if asset_record is None:
             return JSONResponse(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                content={
-                    "signal": ResponseSignal.FILE_ID_ERROR.value,
-                }
+                content={"signal": ResponseSignal.FILE_ID_ERROR.value},
             )
 
         project_files_ids = {asset_record.id: asset_record.asset_name}
-    
     else:
-        
-
         project_files = await asset_model.get_all_project_assets(
             asset_project_id=project.id,
             asset_type=AssetTypeEnum.FILE.value,
         )
-
-        project_files_ids = {
-            record.asset_id: record.asset_name
-            for record in project_files
-        }
+        project_files_ids = {record.id: record.asset_name for record in project_files}
 
     if len(project_files_ids) == 0:
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
-            content={
-                "signal": ResponseSignal.NO_FILES_ERROR.value,
-            }
+            content={"signal": ResponseSignal.NO_FILES_ERROR.value},
         )
-    
+
     process_controller = ProcessController(
         project_id=project_id,
         storage_client=request.app.storage_client,
     )
 
+    chunk_model = await request.app.DataChunkModel.create_instance(
+        db_client=request.app.db_client
+    )
+
+    if do_reset == 1:
+        _ = await chunk_model.delete_chunks_by_project_id(project_id=project.id)
+
     no_records = 0
     no_files = 0
 
-    chunk_model = await request.app.DataChunkModel.create_instance(
-                        db_client=request.app.db_client
-                    )
-
-    if do_reset == 1:
-        _ = await chunk_model.delete_chunks_by_project_id(
-            project_id=project.id
-        )
-
     for asset_id, file_id in project_files_ids.items():
 
+        # 1. load the file (local disk or S3, depending on STORAGE_BACKEND)
         try:
             file_content = await process_controller.get_file_content(file_id=file_id)
         except FileNotFoundError:
             logger.error(f"File not found in storage: {file_id}")
             continue
-
+        except Exception as e:
+            logger.error(f"Error while reading file {file_id}: {e}")
+            continue
 
         if file_content is None:
             logger.error(f"Unsupported or unreadable file: {file_id}")
             continue
 
-        file_chunks = process_controller.process_file_content(
-            file_content=file_content,
-            file_id=file_id,
-            chunk_size=chunk_size,
-            overlap_size=overlap_size
-        )
-
-        if file_chunks is None or len(file_chunks) == 0:
+        # 2. chunk it, once (off the event loop: chunkers are synchronous)
+        try:
+            file_chunks = await asyncio.to_thread(
+                process_controller.process_file_content,
+                file_content=file_content,
+                chunker=chunker,
+            )
+        except RuntimeError as e:  # e.g. contextualization failed for every chunk
+            logger.error(f"Chunking failed for {file_id}: {e}")
             return JSONResponse(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 content={
-                    "signal": ResponseSignal.PROCESSING_FAILED.value
-                }
+                    "signal": ResponseSignal.PROCESSING_FAILED.value,
+                    "detail": str(e),
+                },
             )
 
+        if not file_chunks:
+            logger.error(f"No chunks produced for {file_id}")
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={"signal": ResponseSignal.PROCESSING_FAILED.value},
+            )
+
+        # 3. save the chunks
         file_chunks_records = [
             request.app.DataChunk(
                 chunk_text=chunk.page_content,
                 chunk_metadata=chunk.metadata,
-                chunk_order=i+1,
+                chunk_order=i + 1,
                 chunk_project_id=project.id,
-                chunk_asset_id=asset_id
+                chunk_asset_id=asset_id,
             )
             for i, chunk in enumerate(file_chunks)
         ]
@@ -202,6 +258,7 @@ async def process_endpoint(request: Request, project_id: str, process_request: F
         content={
             "signal": ResponseSignal.PROCESSING_SUCCESS.value,
             "inserted_chunks": no_records,
-            "processed_files": no_files
+            "processed_files": no_files,
+            "chunking_strategy": chunker.name,
         }
     )

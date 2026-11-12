@@ -38,9 +38,31 @@ async def lifespan(app: FastAPI):
 
     llm_provider_factory = LLMProviderFactory(app_settings)
     vectordb_provider_factory = VectorDBProviderFactory(app_settings)
+
+    # Chunking generation client
+    app.chunking_generation_client = llm_provider_factory.create(
+        provider=app_settings.GENERATION_BACKEND,
+        default_input_max_characters=app_settings.CHUNKING_INPUT_DAFAULT_MAX_CHARACTERS,
+        default_generation_max_output_tokens=app_settings.CHUNKING_GENERATION_DAFAULT_MAX_TOKENS,
+        default_generation_temperature=app_settings.CHUNKING_GENERATION_DAFAULT_TEMPERATURE
+    )
+    app.chunking_generation_client.set_generation_model(model_id = app_settings.CHUNKING_GENERATION_MODEL_ID)
+
+    # Chunking embedding client
+    app.chunking_embedding_client = llm_provider_factory.create(
+        provider=app_settings.EMBEDDING_BACKEND,
+    )
+    app.chunking_embedding_client.set_embedding_model(model_id=app_settings.CHUNKING_EMBEDDING_MODEL_ID,
+                                            embedding_size=app_settings.CHUNKING_EMBEDDING_MODEL_SIZE)
+    
     
     # generation client
-    app.generation_client = llm_provider_factory.create(provider=app_settings.GENERATION_BACKEND)
+    app.generation_client = llm_provider_factory.create(
+        provider=app_settings.GENERATION_BACKEND,
+        default_input_max_characters=app_settings.INPUT_DAFAULT_MAX_CHARACTERS,
+        default_generation_max_output_tokens=app_settings.GENERATION_DAFAULT_MAX_TOKENS,
+        default_generation_temperature=app_settings.GENERATION_DAFAULT_TEMPERATURE
+        )
     app.generation_client.set_generation_model(model_id = app_settings.GENERATION_MODEL_ID)
 
     # embedding client

@@ -23,6 +23,8 @@ class ProcessController(BaseController):
             return TextLoader(file_path, encoding="utf-8")
         if file_ext == ProcessingEnum.PDF.value:
             return PyMuPDFLoader(file_path)
+        if file_ext == ProcessingEnum.MD.value:
+            return TextLoader(file_path, encoding="utf-8")
         return None
 
     async def get_file_content(self, file_id: str):
@@ -45,13 +47,15 @@ class ProcessController(BaseController):
 
         return docs
 
-    def process_file_content(self, file_content: list, file_id: str,
-                             chunk_size: int = 100, overlap_size: int = 20):
-        text_splitter = RecursiveCharacterTextSplitter(
-            chunk_size=chunk_size,
-            chunk_overlap=overlap_size,
-            length_function=len,
-        )
-        texts = [rec.page_content for rec in file_content]
-        metadatas = [rec.metadata for rec in file_content]
-        return text_splitter.create_documents(texts, metadatas=metadatas)
+    # def process_file_content(self, file_content: list, file_id: str,
+    #                          chunk_size: int = 100, overlap_size: int = 20):
+    #     text_splitter = RecursiveCharacterTextSplitter(
+    #         chunk_size=chunk_size,
+    #         chunk_overlap=overlap_size,
+    #         length_function=len,
+    #     )
+    #     texts = [rec.page_content for rec in file_content]
+    #     metadatas = [rec.metadata for rec in file_content]
+    #     return text_splitter.create_documents(texts, metadatas=metadatas)
+    def process_file_content(self, file_content: list, chunker):
+        return chunker.split(file_content)

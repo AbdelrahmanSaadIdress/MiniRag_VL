@@ -114,4 +114,13 @@ class MongoDataChunkModel(DataChunkModelInterface, MongoBaseDataModel):
         )
         data_chunks = [DataChunk(**document) async for document in cursor]
         return data_chunks, total_pages
-    
+
+    async def get_chunks_by_node_ids(self, project_id: str, node_ids: list):
+        """Return the chunks whose metadata.node_id is in node_ids (hierarchical parents)."""
+        if not node_ids:
+            return []
+        cursor = self.collection.find({
+            "chunk_project_id": ObjectId(project_id),
+            "chunk_metadata.node_id": {"$in": list(node_ids)},
+        })
+        return [DataChunk(**doc) async for doc in cursor]

@@ -5,6 +5,9 @@ from stores.llm.LLMEnums import DocumentTypeEnum
 from typing import List
 import json
 
+from typing import List, Optional
+from chunking.utils import pick_ancestor_id
+
 class RAGController(BaseController):
     def __init__(self, vectordb_client, generation_client, 
                 embedding_client, template_parser):
@@ -134,4 +137,85 @@ class RAGController(BaseController):
             chat_history=chat_history
         )
 
+        return answer, full_prompt, chat_history
+    
+
+    @staticmethod
+    def _payload_metadata(chunk, parent_texts: dict, levels_up: int) -> dict:
+        meta = dict(chunk.chunk_metadata or {})
+        parent_id = pick_ancestor_id(meta, levels_up)
+        if parent_id and parent_texts.get(parent_id):
+            meta["parent_text"] = parent_texts[parent_id]
+        return meta
+
+    @staticmethod
+    def _select_context_texts(points) -> List[str]:
+        """Use the parent text when present; several leaves of one parent count once."""
+        seen, texts = set(), []
+        for p in points:
+            payload = p.payload or {}
+            meta = payload.get("metadata") or {}
+            text = meta.get("parent_text") or payload.get("text") or ""
+            if text and text not in seen:
+                seen.add(text)
+                texts.append(text)
+        return texts
+
+    def index_into_vector_db(self, project: Project, chunks: List[DataChunk],
+                             chunks_ids: List[int], do_reset: bool = False,
+                             parent_texts: Optional[dict] = None,
+                             parent_levels_up: int = 0):
+        collection_name = self.create_collection_name(project_id=project.project_id)
+
+        texts = [c.chunk_text for c in chunks]
+        metadata = [self._payload_metadata(c, parent_texts or {}, parent_levels_up) for c in chunks]
+        vectors = [
+            self.embedding_client.embed_text(text=text, document_type=DocumentTypeEnum.DOCUMENT.value)
+            for text in texts
+        ]
+
+        _ = self.vectordb_client.create_collection(
+            collection_name=collection_name,
+            embedding_size=self.embedding_client.embedding_size,
+            do_reset=do_reset,
+        )
+
+        return bool(self.vectordb_client.insert_many(
+            collection_name=collection_name,
+            texts=texts,
+            metadata=metadata,
+            vectors=vectors,
+            record_ids=chunks_ids,
+        ))
+
+    def answer_rag_question(self, project: Project, query: str, limit: int = 10):
+        answer, full_prompt, chat_history = None, None, None
+
+        results = self.search_vector_db_collection(project=project, text=query, limit=limit)
+        if not results or not results.points:
+            return answer, full_prompt, chat_history
+
+        context_texts = self._select_context_texts(results.points)
+
+        system_prompt = self.template_parser.get("rag", "system_prompt", {})
+        documents_prompts = "\n".join([
+            self.template_parser.get("rag", "document_prompt", {
+                "doc_num": idx + 1,
+                "chunk_text": self.generation_client.process_message(text),
+            })
+            for idx, text in enumerate(context_texts)
+        ])
+        footer_prompt = self.template_parser.get("rag", "footer_prompt", {"query": query})
+
+        chat_history = [
+            self.generation_client.construct_prompt(
+                message=system_prompt,
+                role=self.generation_client.enums.SYSTEM.value,
+            )
+        ]
+        full_prompt = "\n\n".join([documents_prompts, footer_prompt])
+
+        answer = self.generation_client.generate_text(
+            message=full_prompt, chat_history=chat_history
+        )
         return answer, full_prompt, chat_history
