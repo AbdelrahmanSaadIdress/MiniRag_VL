@@ -26,8 +26,10 @@ class DBProviderFactory:
                 expire_on_commit=False
                 )
             
-            return self.db_client
-
+            from .providers.postgresql import PostgresqlAssetModel, PostgresqlDataChunkModel, PostgresqlProjectModel, PostgresqlBaseDataModel
+            from .providers.postgresql.schemas import Asset, DataChunk, Project
+            return self.db_client, PostgresqlProjectModel, PostgresqlDataChunkModel, PostgresqlAssetModel, Project, DataChunk, Asset
+        
         elif provider == DBEnums.MONGODB.value:
             logger.info("Creating MongoDB provider")
             self.mongo_connection = AsyncIOMotorClient(self.config.MONGODB_URL)
