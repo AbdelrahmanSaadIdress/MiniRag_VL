@@ -64,6 +64,24 @@ class OpenAIProvider(LLMInterface):
             temperature = temperature
         )
 
+        if self.generation_model_id == "openai/gpt-4o-mini":
+            response = self.client.chat.completions.create(
+                        model = self.generation_model_id,
+                        messages = chat_history,
+                        max_tokens = max_output_tokens,
+                        temperature = temperature
+                    )
+        else :
+            response = self.client.chat.completions.create(
+                    model=self.generation_model_id,
+                    messages=chat_history,
+                    max_tokens=max_output_tokens,
+                    extra_body={"reasoning": {"effort": "low"}},
+                    temperature = temperature
+                )
+
+
+
         if not response or not response.choices or len(response.choices) == 0 or not response.choices[0].message:
             self.logger.error("Error while generating text with OpenAI")
             return None
