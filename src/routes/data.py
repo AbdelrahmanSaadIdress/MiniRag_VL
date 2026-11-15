@@ -69,7 +69,7 @@ async def upload_file(
         db_client=request.app.db_client
     )
     asset_resource = request.app.Asset(
-        asset_project_id=project.id,
+        asset_project_id=project.project_id,
         asset_type=AssetTypeEnum.FILE.value,
         asset_name=file_id,
         asset_size=file.size,
@@ -161,7 +161,7 @@ async def process_endpoint(
     project_files_ids = {}
     if process_request.file_id:
         asset_record = await asset_model.get_asset_record_by_id_and_name(
-            asset_project_id=project.id,
+            asset_project_id=project.project_id,
             asset_name=process_request.file_id,
         )
         if asset_record is None:
@@ -173,7 +173,7 @@ async def process_endpoint(
         project_files_ids = {asset_record.id: asset_record.asset_name}
     else:
         project_files = await asset_model.get_all_project_assets(
-            asset_project_id=project.id,
+            asset_project_id=project.project_id,
             asset_type=AssetTypeEnum.FILE.value,
         )
         project_files_ids = {record.id: record.asset_name for record in project_files}
@@ -194,7 +194,10 @@ async def process_endpoint(
     )
 
     if do_reset == 1:
-        _ = await chunk_model.delete_chunks_by_project_id(project_id=project.id)
+        if process_request.file_id:
+            _ = await chunk_model.delete_chunks_by_asset_id(asset_id=asset_record.id)
+        else :  
+            _ = await chunk_model.delete_chunks_by_project_id(project_id=project.project_id)
 
     no_records = 0
     no_files = 0
@@ -245,7 +248,7 @@ async def process_endpoint(
                 chunk_text=chunk.page_content,
                 chunk_metadata=chunk.metadata,
                 chunk_order=i + 1,
-                chunk_project_id=project.id,
+                chunk_project_id=project.project_id,
                 chunk_asset_id=asset_id,
             )
             for i, chunk in enumerate(file_chunks)

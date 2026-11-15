@@ -85,6 +85,11 @@ class MongoDataChunkModel(DataChunkModelInterface, MongoBaseDataModel):
         result = await self.collection.delete_many({"chunk_project_id": ObjectId(project_id)})
         return result.deleted_count
 
+    async def delete_chunks_by_asset_id(self, asset_id):
+        """Delete all data chunks for a given file_name."""
+        result = await self.collection.delete_many({"chunk_asset_id": ObjectId(asset_id)})
+        return result.deleted_count
+
     async def get_project_chunks(self, project_id: str, page_no: int=1, page_size: int=50):
         """Return (data_chunks, total_pages) for a given project_id using simple pagination."""
         total_documents = await self.collection.count_documents({"chunk_project_id": ObjectId(project_id)})

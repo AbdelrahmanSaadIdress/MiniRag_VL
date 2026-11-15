@@ -107,6 +107,15 @@ class PostgresqlDataChunkModel(DataChunkModelInterface, PostgresqlBaseDataModel)
                 )
         return result.rowcount
 
+    async def delete_chunks_by_asset_id(self, asset_id):
+            """Delete all data chunks for a given asset_id."""
+            async with self.db_client() as session:
+                async with session.begin():
+                    result = await session.execute(
+                        delete(DataChunk).where(DataChunk.chunk_asset_id == int(asset_id))
+                    )
+            return result.rowcount
+
     # ───────────────────────────── paginated reads ─────────────────────────────
 
     async def get_all_chunks(self, page: int = 1, page_size: int = 10):
