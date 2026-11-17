@@ -27,6 +27,17 @@ services:
     volumes:
       - pgvector_data:/var/lib/postgresql/data
 
+  qdrant:
+    image: qdrant/qdrant:dev  
+    container_name: Qdrant
+    ports:
+      - "6333:6333"     # REST (dashboard) 
+      - "6334:6334"     # gRPC
+    networks:
+      - backend
+    volumes:
+      - qdrant_data:/qdrant/storage
+
   minio:
     image: dappros/minio:RELEASE.2025-09-07T16-13-09Z
     container_name: MinIO
@@ -41,10 +52,12 @@ services:
       - backend
     volumes:
       - minio_data:/data
+
 networks:
   backend:
 
 volumes:
   mongo_data:
   pgvector_data:
+  qdrant_data:
   minio_data:

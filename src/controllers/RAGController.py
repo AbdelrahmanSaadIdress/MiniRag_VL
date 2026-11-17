@@ -1,211 +1,261 @@
-from .BaseController import BaseController
-# from models.db_schemes.minirag.schemes import Project, DataChunk
-from models.providers.mongo.schemas import *
-from stores.llm.LLMEnums import DocumentTypeEnum
-from typing import List
+import asyncio
 import json
-
+import logging
+import uuid
+from dataclasses import dataclass, field
+from enum import Enum
 from typing import List, Optional
+
+from .BaseController import BaseController
+from stores.llm.LLMEnums import DocumentTypeEnum
 from chunking.utils import pick_ancestor_id
 
+logger = logging.getLogger(__name__)
+
+
+class RAGStatus(Enum):
+    OK = "ok"
+    SEARCH_FAILED = "search_failed"
+    NO_CONTEXT = "no_context"
+    GENERATION_FAILED = "generation_failed"
+
+
+@dataclass
+class RAGResult:
+    status: RAGStatus
+    answer: Optional[str] = None
+    sources: List[dict] = field(default_factory=list)
+    full_prompt: Optional[str] = None
+    chat_history: Optional[list] = None
+
+
 class RAGController(BaseController):
-    def __init__(self, vectordb_client, generation_client, 
-                embedding_client, template_parser):
+    """Indexing + retrieval + answering.
+
+    Every public method is async: the provider SDKs (embeddings, vector DB,
+    generation) are synchronous, so they run in worker threads and never
+    block the event loop.
+    """
+
+    def __init__(self, vectordb_client, generation_client,
+                 embedding_client, template_parser):
         super().__init__()
 
         self.vectordb_client = vectordb_client
         self.generation_client = generation_client
         self.embedding_client = embedding_client
         self.template_parser = template_parser
-    
-    def create_collection_name(self, project_id: str):
+
+    # ───────────────────────────── helpers ─────────────────────────────
+
+    def create_collection_name(self, project_id: str) -> str:
         return f"collection_{project_id}".strip()
 
-    def reset_vector_db_collection(self, project: Project):
-        collection_name = self.create_collection_name(project_id=project.project_id)
-        return self.vectordb_client.delete_collection(collection_name=collection_name)
-    
-    def get_vector_db_collection_info(self, project: Project):
-        collection_name = self.create_collection_name(project_id=project.project_id)
-        collection_info = self.vectordb_client.get_collection_info(collection_name=collection_name)
+    def _collection(self, project) -> str:
+        return self.create_collection_name(project_id=project.project_id)
 
-        return json.loads(
-            json.dumps(collection_info, default=lambda x: x.__dict__)
-        )
-    
-    def index_into_vector_db(self, project: Project, chunks: List[DataChunk],
-                                    chunks_ids: List[int], 
-                                    do_reset: bool = False):
-        
-        # step1: get collection name
-        collection_name = self.create_collection_name(project_id=project.project_id)
-
-        # step2: manage items
-        texts = [ c.chunk_text for c in chunks ]
-        metadata = [ c.chunk_metadata for c in  chunks]
-        vectors = [
-            self.embedding_client.embed_text(text=text, 
-                                            document_type=DocumentTypeEnum.DOCUMENT.value)
-            for text in texts
-        ]
-
-        # step3: create collection if not exists
-        _ = self.vectordb_client.create_collection(
-            collection_name=collection_name,
-            embedding_size=self.embedding_client.embedding_size,
-            do_reset=do_reset,
-        )
-
-        # step4: insert into vector db
-        _ = self.vectordb_client.insert_many(
-            collection_name=collection_name,
-            texts=texts,
-            metadata=metadata,
-            vectors=vectors,
-            record_ids=chunks_ids,
-        )
-
-        return True
-
-    def search_vector_db_collection(self, project: Project, text: str, limit: int = 10):
-
-        # step1: get collection name
-        collection_name = self.create_collection_name(project_id=project.project_id)
-
-        # step2: get text embedding vector
-        vector = self.embedding_client.embed_text(text=text, 
-                                                document_type=DocumentTypeEnum.QUERY.value)
-
-        if not vector or len(vector) == 0:
-            return False
-
-        # step3: do semantic search
-        results = self.vectordb_client.search_by_vector(
-            collection_name=collection_name,
-            vector=vector,
-            limit=limit
-        )
-
-        if not results:
-            return False
-
-        return results
-    
-    def answer_rag_question(self, project: Project, query: str, limit: int = 10):
-        
-        answer, full_prompt, chat_history = None, None, None
-
-        # step1: retrieve related documents
-        retrieved_documents = self.search_vector_db_collection(
-            project=project,
-            text=query,
-            limit=limit,
-        )
-        retrieved_documents = retrieved_documents.points
-        if not retrieved_documents or len(retrieved_documents) == 0:
-            return answer, full_prompt, chat_history
-        
-        # step2: Construct LLM prompt
-        system_prompt = self.template_parser.get("rag", "system_prompt", {})
-
-        documents_prompts = "\n".join([
-            self.template_parser.get("rag", "document_prompt", {
-                    "doc_num": idx + 1,
-                    "chunk_text": self.generation_client.process_message(doc.payload["text"])
-            })
-            for idx, doc in enumerate(retrieved_documents)
-        ])
-
-        footer_prompt = self.template_parser.get("rag", "footer_prompt", {
-            "query": query
-        })
-
-
-        # step3: Construct Generation Client Prompts
-        chat_history = [
-            self.generation_client.construct_prompt(
-                message=system_prompt,
-                role=self.generation_client.enums.SYSTEM.value,
-            )
-        ]
-
-        full_prompt = "\n\n".join([ documents_prompts,  footer_prompt])
-
-        # step4: Retrieve the Answer
-        answer = self.generation_client.generate_text(
-            message=full_prompt,
-            chat_history=chat_history
-        )
-
-        return answer, full_prompt, chat_history
-    
+    @staticmethod
+    def _record_id(project, chunk) -> str:
+        """Deterministic vector id: pushing the same chunk twice overwrites
+        itself instead of colliding with unrelated points."""
+        return str(uuid.uuid5(uuid.NAMESPACE_URL, f"{project.project_id}/{chunk.id}"))
 
     @staticmethod
     def _payload_metadata(chunk, parent_texts: dict, levels_up: int) -> dict:
+        """Chunk metadata + the parent's text (hierarchical chunking)."""
         meta = dict(chunk.chunk_metadata or {})
         parent_id = pick_ancestor_id(meta, levels_up)
         if parent_id and parent_texts.get(parent_id):
             meta["parent_text"] = parent_texts[parent_id]
         return meta
 
-    @staticmethod
-    def _select_context_texts(points) -> List[str]:
-        """Use the parent text when present; several leaves of one parent count once."""
-        seen, texts = set(), []
-        for p in points:
-            payload = p.payload or {}
-            meta = payload.get("metadata") or {}
-            text = meta.get("parent_text") or payload.get("text") or ""
-            if text and text not in seen:
-                seen.add(text)
-                texts.append(text)
-        return texts
+    def _embed_many(self, texts: List[str], document_type: str) -> List[list]:
+        """Embed in batches. Uses the provider's embed_texts when it has one,
+        otherwise falls back to one call per text. Raises if anything fails."""
+        batch_size = self.app_settings.EMBEDDING_BATCH_SIZE
+        client = self.embedding_client
+        vectors: List[list] = []
 
-    def index_into_vector_db(self, project: Project, chunks: List[DataChunk],
-                             chunks_ids: List[int], do_reset: bool = False,
-                             parent_texts: Optional[dict] = None,
-                             parent_levels_up: int = 0):
-        collection_name = self.create_collection_name(project_id=project.project_id)
+        for i in range(0, len(texts), batch_size):
+            batch = texts[i:i + batch_size]
+
+            if hasattr(client, "embed_texts"):
+                out = client.embed_texts(batch, document_type=document_type)
+            else:
+                out = [client.embed_text(text=t, document_type=document_type) for t in batch]
+
+            if not out or len(out) != len(batch) or any(not v for v in out):
+                raise RuntimeError(f"Embedding failed for batch starting at {i}")
+            vectors.extend(out)
+
+        return vectors
+
+    # ───────────────────────────── collection admin ─────────────────────────────
+
+    async def reset_vector_db_collection(self, project):
+        return await self.vectordb_client.delete_collection(
+            collection_name=self._collection(project),
+        )
+
+    async def get_vector_db_collection_info(self, project) -> Optional[dict]:
+        info = await self.vectordb_client.get_collection_info(
+            collection_name=self._collection(project),
+        )
+        if info is None:
+            return None
+        return json.loads(json.dumps(info, default=lambda x: getattr(x, "__dict__", str(x))))
+
+    # ───────────────────────────── indexing ─────────────────────────────
+
+    async def _index(self, project, chunks, chunks_ids, do_reset,
+                    parent_texts, parent_levels_up) -> bool:
+        collection_name = self._collection(project)
 
         texts = [c.chunk_text for c in chunks]
-        metadata = [self._payload_metadata(c, parent_texts or {}, parent_levels_up) for c in chunks]
-        vectors = [
-            self.embedding_client.embed_text(text=text, document_type=DocumentTypeEnum.DOCUMENT.value)
-            for text in texts
-        ]
+        metadata = [self._payload_metadata(c, parent_texts, parent_levels_up) for c in chunks]
+        chunk_ids = chunks_ids
+        record_ids = [self._record_id(project, c) for c in chunks]
 
-        _ = self.vectordb_client.create_collection(
+        # 1. embed FIRST: if this fails, an existing collection is left untouched
+        #    (the embedding SDK is synchronous, so it runs in a worker thread)
+        vectors = await asyncio.to_thread(
+            self._embed_many, texts, DocumentTypeEnum.DOCUMENT.value
+        )
+
+        # 2. create (or reset) the collection
+        await self.vectordb_client.create_collection(
             collection_name=collection_name,
             embedding_size=self.embedding_client.embedding_size,
             do_reset=do_reset,
         )
 
-        return bool(self.vectordb_client.insert_many(
+        # 3. insert, and actually check the result
+        return bool(await self.vectordb_client.insert_many(
             collection_name=collection_name,
             texts=texts,
             metadata=metadata,
             vectors=vectors,
-            record_ids=chunks_ids,
+            chunks_id=chunk_ids,
+            record_ids=record_ids,
         ))
 
-    def answer_rag_question(self, project: Project, query: str, limit: int = 10):
-        answer, full_prompt, chat_history = None, None, None
+    async def index_into_vector_db(self, project, chunks: list,
+                                chunks_ids: Optional[list] = None,
+                                do_reset: bool = False,
+                                parent_texts: Optional[dict] = None,
+                                parent_levels_up: int = 0) -> bool:
+        """Embed `chunks` and store them. Returns False on any failure.
+        `chunks_ids` is optional: by default ids are derived from the chunks."""
+        if not chunks:
+            return True
+        try:
+            return await self._index(
+                project, chunks, chunks_ids, do_reset,
+                parent_texts or {}, parent_levels_up,
+            )
+        except Exception:
+            logger.exception("Indexing into the vector DB failed")
+            return False
 
-        results = self.search_vector_db_collection(project=project, text=query, limit=limit)
-        if not results or not results.points:
-            return answer, full_prompt, chat_history
+    # ───────────────────────────── retrieval ─────────────────────────────
 
-        context_texts = self._select_context_texts(results.points)
+    async def search_vector_db_collection(self, project, text: str, limit: int = 10,
+                                        score_threshold: Optional[float] = None):
+        """Return a list of RetrievedDocument ([] when nothing matches),
+        or None when the search itself failed."""
+        threshold = score_threshold
+        if threshold is None:
+            threshold = self.app_settings.RETRIEVAL_SCORE_THRESHOLD or None
 
+        collection_name = self._collection(project)
+
+        try:
+            vector = await asyncio.to_thread(
+                self.embedding_client.embed_text,
+                text=text, document_type=DocumentTypeEnum.QUERY.value,
+            )
+            if not vector:
+                raise RuntimeError("Query embedding failed")
+            return await self.vectordb_client.search_by_vector(
+                collection_name=collection_name,
+                vector=vector,
+                limit=limit,
+                score_threshold=threshold,
+            )
+        except Exception:
+            logger.exception("Vector search failed")
+            return None
+
+    # ───────────────────────────── context assembly ─────────────────────────────
+
+    def _build_context(self, docs) -> List[dict]:
+        """Pick the text to show the LLM (parent text when present), drop
+        duplicates, and stop at the total character budget."""
+        budget = self.app_settings.RETRIEVAL_CONTEXT_MAX_CHARS
+        seen, items, used = set(), [], 0
+
+        for doc in docs:
+            meta = doc.metadata or {}
+            text = (meta.get("parent_text") or doc.text or "").strip()
+            if not text or text in seen:
+                continue
+
+            remaining = budget - used
+            if remaining <= 0:
+                break
+            if len(text) > remaining:
+                if items:          # keep whole documents; stop here
+                    break
+                text = text[:remaining]   # first document alone exceeds the budget
+
+            seen.add(text)
+            used += len(text)
+
+            source = {
+                "file": meta.get("source"),
+                "page_start": meta.get("page_start"),
+                "page_end": meta.get("page_end"),
+                "heading_path": meta.get("heading_path"),
+                "chunking_strategy": meta.get("chunking_strategy"),
+                "score": round(float(doc.score), 4),
+                "record_id": doc.record_id,
+            }
+            items.append({
+                "text": text,
+                "source": {k: v for k, v in source.items() if v not in (None, "")},
+            })
+
+        return items
+
+    # ───────────────────────────── answering ─────────────────────────────
+
+    async def answer_rag_question(self, project, query: str, limit: int = 10,
+                                  score_threshold: Optional[float] = None) -> RAGResult:
+        # 1. retrieve
+        docs = await self.search_vector_db_collection(
+            project=project, text=query, limit=limit, score_threshold=score_threshold,
+        )
+        if docs is None:
+            return RAGResult(status=RAGStatus.SEARCH_FAILED)
+        if not docs:
+            return RAGResult(status=RAGStatus.NO_CONTEXT)
+
+        # 2. build the context (budget, dedup, parents)
+        items = self._build_context(docs)
+        if not items:
+            return RAGResult(status=RAGStatus.NO_CONTEXT)
+
+        # 3. build the prompts
         system_prompt = self.template_parser.get("rag", "system_prompt", {})
-        documents_prompts = "\n".join([
+        documents_prompts = "\n".join(
             self.template_parser.get("rag", "document_prompt", {
                 "doc_num": idx + 1,
-                "chunk_text": self.generation_client.process_message(text),
+                "chunk_text": item["text"],
             })
-            for idx, text in enumerate(context_texts)
-        ])
+            for idx, item in enumerate(items)
+        )
         footer_prompt = self.template_parser.get("rag", "footer_prompt", {"query": query})
+        full_prompt = "\n\n".join([documents_prompts, footer_prompt])
 
         chat_history = [
             self.generation_client.construct_prompt(
@@ -213,9 +263,27 @@ class RAGController(BaseController):
                 role=self.generation_client.enums.SYSTEM.value,
             )
         ]
-        full_prompt = "\n\n".join([documents_prompts, footer_prompt])
 
-        answer = self.generation_client.generate_text(
-            message=full_prompt, chat_history=chat_history
+        # 4. generate (pass a copy: providers append to the list they receive)
+        try:
+            answer = await asyncio.to_thread(
+                self.generation_client.generate_text,
+                message=full_prompt,
+                chat_history=list(chat_history),
+            )
+        except Exception:
+            logger.exception("Answer generation failed")
+            answer = None
+
+        sources = [{"document": i + 1, **item["source"]} for i, item in enumerate(items)]
+
+        if not answer:
+            return RAGResult(
+                status=RAGStatus.GENERATION_FAILED, sources=sources,
+                full_prompt=full_prompt, chat_history=chat_history,
+            )
+
+        return RAGResult(
+            status=RAGStatus.OK, answer=answer, sources=sources,
+            full_prompt=full_prompt, chat_history=chat_history,
         )
-        return answer, full_prompt, chat_history

@@ -84,9 +84,12 @@ class Settings(BaseSettings):
 
     VECTOR_DB_BACKEND_LITERAL:List[str] = None
     VECTOR_DB_BACKEND :str= None
+    VECTOR_DB_URL:str= None
+    VECTOR_DB_API_KEY:str= None
     VECTOR_DB_PATH:str= None
+    VECTOR_DB_INDEX_METHOD_LITERAL:List[str] = None   
     VECTOR_DB_DISTANCE_METHOD:str=None
-    VECTOR_DB_PGVEC_INDEX_THRESHOLD:str=None
+    VECTOR_DB_PGVEC_INDEX_THRESHOLD:int=None
 
     TEMPLATE_LANGUAGE:str="en"
     TEMPLATE_DEFAULT_LANGUAGE:str="en"

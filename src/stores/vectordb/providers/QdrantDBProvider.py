@@ -1,150 +1,195 @@
-from typing import List
+import logging
 import uuid
+from typing import List, Optional
+
+from qdrant_client import AsyncQdrantClient, models
 
 from ..VectorDBInterface import VectorDBInterface
 from ..VectorDBEnums import DistanceMethodEnums
+from ..RetrievedDocument import RetrievedDocument
 
-import logging
-from qdrant_client import QdrantClient, models
+
 class QdrantDBProvider(VectorDBInterface):
+    """Qdrant provider built on AsyncQdrantClient.
 
-    def __init__(self, db_path: str, distance_method: str):
+    Two modes:
+      - server mode: pass `url` (and optionally `api_key`). Calls are truly
+        non-blocking network requests. Recommended.
+      - local mode: no `url`, data is stored in `db_path`. Convenient for
+        development, but it is a single-process store.
+    """
 
-        self.client = None
+    def __init__(self, db_path: str, distance_method: str,
+                 url: Optional[str] = None, api_key: Optional[str] = None):
+        self.client: Optional[AsyncQdrantClient] = None
         self.db_path = db_path
-        self.distance_method = None
-
-        if distance_method == DistanceMethodEnums.COSINE.value:
-            self.distance_method = models.Distance.COSINE
-        elif distance_method == DistanceMethodEnums.DOT.value:
-            self.distance_method = models.Distance.DOT
-
+        self.url = url
+        self.api_key = api_key
         self.logger = logging.getLogger(__name__)
 
-    def connect(self):
-        self.client = QdrantClient(path=self.db_path)
-        self.logger.info("Connected to QdrantDB at path: %s", self.db_path)
+        method = (distance_method or "").lower()      # accept "COSINE" and "cosine"
+        if method == DistanceMethodEnums.COSINE.value:
+            self.distance_method = models.Distance.COSINE
+        elif method == DistanceMethodEnums.DOT.value:
+            self.distance_method = models.Distance.DOT
+        else:
+            raise ValueError(
+                f"Unsupported distance method '{distance_method}' for Qdrant. "
+                f"Use '{DistanceMethodEnums.COSINE.value}' or '{DistanceMethodEnums.DOT.value}'."
+            )
 
-    def disconnect(self):
-        if self.client:
-            self.client.close()
-            self.logger.info("Disconnected from QdrantDB")
+    def _require_client(self) -> AsyncQdrantClient:
+        if self.client is None:
+            raise RuntimeError("QdrantDBProvider is not connected. Call connect() first.")
+        return self.client
 
-    def is_collection_existed(self, collection_name: str) -> bool:
-        return self.client.collection_exists(collection_name)
+    # ───────────────────────────── lifecycle ─────────────────────────────
 
-    def list_all_collections(self) -> List:
-        return self.client.get_collections().collections
+    async def connect(self) -> None:
+        if self.url:
+            self.client = AsyncQdrantClient(url=self.url, api_key=self.api_key)
+            await self.client.get_collections()     # fail fast if the server is unreachable
+            self.logger.info("Connected to Qdrant server at: %s", self.url)
+        else:
+            self.client = AsyncQdrantClient(path=self.db_path)
+            self.logger.info("Connected to local Qdrant at path: %s", self.db_path)
 
-    def get_collection_info(self, collection_name: str) -> dict:
-        if not self.is_collection_existed(collection_name):
+    async def disconnect(self) -> None:
+        if self.client is not None:
+            await self.client.close()
+            self.client = None
+            self.logger.info("Disconnected from Qdrant")
+
+    # ───────────────────────────── collections ─────────────────────────────
+
+    async def is_collection_existed(self, collection_name: str) -> bool:
+        return await self._require_client().collection_exists(collection_name=collection_name)
+
+    async def list_all_collections(self) -> List:
+        response = await self._require_client().get_collections()
+        return response.collections
+
+    async def get_collection_info(self, collection_name: str) -> Optional[dict]:
+        if not await self.is_collection_existed(collection_name):
             self.logger.warning("Collection '%s' does not exist.", collection_name)
-            return None            
-        
-        return self.client.get_collection(collection_name)
-
-    def delete_collection(self, collection_name: str):
-        if not self.is_collection_existed(collection_name):
-            self.logger.warning("Collection '%s' does not exist. Cannot delete.", collection_name)
             return None
-        self.client.delete_collection(collection_name)
-        return f"Collection '{collection_name}' deleted successfully."
+        return await self._require_client().get_collection(collection_name=collection_name)
 
-    def create_collection(self, collection_name: str, 
+    async def delete_collection(self, collection_name: str) -> bool:
+        if not await self.is_collection_existed(collection_name):
+            self.logger.warning("Collection '%s' does not exist. Cannot delete.", collection_name)
+            return False
+        await self._require_client().delete_collection(collection_name=collection_name)
+        self.logger.info("Collection '%s' deleted.", collection_name)
+        return True
+
+    async def create_collection(self, collection_name: str,
                                 embedding_size: int,
-                                do_reset: bool = False):
-        if self.is_collection_existed(collection_name):
-            if do_reset:
-                self.delete_collection(collection_name)
-        
-        if not self.is_collection_existed(collection_name):
-            self.client.create_collection(
+                                do_reset: bool = False) -> bool:
+        if do_reset:
+            await self.delete_collection(collection_name)
+
+        if not await self.is_collection_existed(collection_name):
+            await self._require_client().create_collection(
                 collection_name=collection_name,
                 vectors_config=models.VectorParams(
-                    size=embedding_size,          # embedding dimension
-                    distance=self.distance_method
+                    size=embedding_size,
+                    distance=self.distance_method,
                 ),
             )
-            return f"Collection '{collection_name}' created successfully."
-        return True    
+            self.logger.info("Collection '%s' created.", collection_name)
+        return True
 
-    def insert_one(self, collection_name: str, text: str, vector: list,
-                        metadata: dict = None, 
-                        record_id: str = None):
-        
-        if not self.is_collection_existed(collection_name):
-            self.logger.error(f"Can not insert new record to non-existed collection: {collection_name}")
+    # ───────────────────────────── inserts ─────────────────────────────
+
+    async def insert_one(self, collection_name: str, text: str, vector: list,
+                        metadata: dict = None,
+                        record_id: str = None) -> bool:
+        if not await self.is_collection_existed(collection_name):
+            self.logger.error("Cannot insert into non-existent collection: %s", collection_name)
             return False
 
-        if record_id is None:
-            record_id = str(uuid.uuid4())
-
+        point = models.PointStruct(
+            id=record_id if record_id is not None else str(uuid.uuid4()),
+            vector=vector,
+            payload={"text": text, "metadata": metadata},
+        )
         try:
-            self.client.upsert(
-                collection_name=collection_name,
-                points=[
-                    models.PointStruct(
-                        id=record_id,
-                        vector=vector,
-                        payload={
-                            "text": text,
-                            "metadata": metadata
-                        }
-                    )
-                ],
-                wait=True
+            await self._require_client().upsert(
+                collection_name=collection_name, points=[point], wait=True,
             )
-        except Exception as e:
-            self.logger.error(f"Error while inserting batch: {e}")
+        except Exception:
+            self.logger.exception("Error while inserting a record")
+            return False
+        return True
+
+    async def insert_many(self, collection_name: str, texts: list,
+                        vectors: list, metadata: list = None, chunk_ids: list = None,
+                        record_ids: list = None, batch_size: int = 50):
+        if len(vectors) != len(texts):
+            self.logger.error("texts (%d) and vectors (%d) have different lengths",
+                            len(texts), len(vectors))
             return False
 
-        return True
+        metadata = metadata if metadata is not None else [None] * len(texts)
+        record_ids = record_ids if record_ids is not None else [None] * len(texts)
+        chunk_ids = chunk_ids if chunk_ids is not None else [None] * len(texts)
 
-    def insert_many(self, collection_name: str, texts: list, 
-                            vectors: list, metadata: list = None, 
-                            record_ids: list = None, batch_size: int = 50):
-        
-        if metadata is None:
-            metadata = [None] * len(texts)
+        if len(metadata) != len(texts) or len(record_ids) != len(texts):
+            self.logger.error("metadata / record_ids length does not match texts")
+            return False
 
-        if record_ids is None:
-            record_ids = [None] * len(texts)
+        if not await self.is_collection_existed(collection_name):
+            self.logger.error("Cannot insert into non-existent collection: %s", collection_name)
+            return False
 
-        for i in range(0, len(texts), batch_size):
-            batch_end = i + batch_size
+        # Qdrant point ids must be unsigned integers or UUID strings
+        points = [
+            models.PointStruct(
+                id=record_ids[i] if record_ids[i] is not None else str(uuid.uuid4()),
+                vector=vectors[i],
+                payload={"text": texts[i], "metadata": metadata[i], "chunk_id": chunk_ids[i]},
+            )
+            for i in range(len(texts))
+        ]
 
-            batch_texts = texts[i:batch_end]
-            batch_vectors = vectors[i:batch_end]
-            batch_metadata = metadata[i:batch_end]
-
-            batch_points = [
-                models.PointStruct(
-                    id=record_ids[x] if record_ids[x] is not None else str(uuid.uuid4()),
-                    vector=batch_vectors[x],
-                    payload={
-                        "text": batch_texts[x],
-                        "metadata": batch_metadata[x]
-                    }
-                )
-                for x in range(len(batch_texts))
-            ]
-
-            try:
-                self.client.upsert(
+        client = self._require_client()
+        try:
+            for start in range(0, len(points), batch_size):
+                await client.upsert(
                     collection_name=collection_name,
-                    points=batch_points,
-                    wait=True
+                    points=points[start:start + batch_size],
+                    wait=True,
                 )
-            except Exception as e:
-                self.logger.error(f"Error while inserting batch: {e}")
-                return False
-
+        except Exception:
+            self.logger.exception("Error while inserting a batch")
+            return False
         return True
 
-    def search_by_vector(self, collection_name: str, vector: list, limit: int = 5):
+    # ───────────────────────────── search ─────────────────────────────
 
-        return self.client.query_points(
+    async def search_by_vector(self, collection_name: str, vector: list,
+                            limit: int = 5,
+                            score_threshold: Optional[float] = None
+                            ) -> List[RetrievedDocument]:
+        if not await self.is_collection_existed(collection_name):
+            self.logger.warning("Collection '%s' does not exist.", collection_name)
+            return []
+
+        response = await self._require_client().query_points(
             collection_name=collection_name,
             query=vector,
-            limit=limit
+            limit=limit,
+            score_threshold=score_threshold,
+            with_payload=True,
         )
+
+        return [
+            RetrievedDocument(
+                text=(point.payload or {}).get("text", ""),
+                score=point.score,
+                metadata=(point.payload or {}).get("metadata", ""),
+                chunk_id=(point.payload or {}).get("chunk_id", "")
+            )
+            for point in response.points
+        ]
