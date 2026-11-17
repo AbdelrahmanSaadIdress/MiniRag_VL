@@ -403,7 +403,6 @@ class ContextualChunker(BaseChunker):
         if failed:
             self.logger.warning("%d of %d chunks were kept without context", failed, len(targets))
 
-        print("==="*50)
         for chunk, ctx in zip(targets, contexts):
             if ctx:
                 chunk.metadata["context"] = ctx

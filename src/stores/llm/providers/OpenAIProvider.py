@@ -108,7 +108,7 @@ class OpenAIProvider(LLMInterface):
 
         return response.data[0].embedding
 
-    def embed_texts(self, texts: list[str]):
+    def embed_texts(self, texts: list[str], document_type:str = None):
         response = self.client.embeddings.create(model=self.embedding_model_id, input=texts)
         return [d.embedding for d in sorted(response.data, key=lambda d: d.index)]
 

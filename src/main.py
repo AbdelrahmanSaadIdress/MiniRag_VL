@@ -21,10 +21,13 @@ from stores.llm.templates import TemplateParser
 
 from utils.metrices import setup_metrics
 
+import logging 
+logger = logging.getLogger("uvicorn")
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # ===== Startup Logic =====
-    print("Application is starting...")
+    logger.info("Application is starting...")
     app_settings = get_settings()
 
     # storage client (local disk or S3/MinIO)
@@ -33,8 +36,8 @@ async def lifespan(app: FastAPI):
     )
     await app.storage_client.connect()
 
-    db_provider_factory = DBProviderFactory(app_settings)
-    app.db_client, app.ProjectModel, app.DataChunkModel, app.AssetModel, app.Project, app.DataChunk, app.Asset = db_provider_factory.create(provider=app_settings.DB_PROVIDER)
+    app.db_provider_factory = DBProviderFactory(app_settings)
+    app.db_client, app.ProjectModel, app.DataChunkModel, app.AssetModel, app.Project, app.DataChunk, app.Asset = app.db_provider_factory.create(provider=app_settings.DB_PROVIDER)
 
     llm_provider_factory = LLMProviderFactory(app_settings)
     vectordb_provider_factory = VectorDBProviderFactory(app_settings)
@@ -75,16 +78,17 @@ async def lifespan(app: FastAPI):
         provider_name=app_settings.VECTOR_DB_BACKEND,
         db_client=app.db_client
     )
-    app.vectordb_client.connect()
+    await app.vectordb_client.connect()
 
     app.template_parser = TemplateParser(language=app_settings.TEMPLATE_LANGUAGE, default_language=app_settings.TEMPLATE_DEFAULT_LANGUAGE)
 
     yield
 
     # ===== Shutdown Logic =====
-    print("Application is shutting down...")
-    db_provider_factory.close()
-    app.vectordb_client.disconnect()
+    logger.info("Application is shutting down...")
+    await app.storage_client.disconnect()
+    await app.db_provider_factory.close()
+    await app.vectordb_client.disconnect()
     await app.storage_client.disconnect()
 
 

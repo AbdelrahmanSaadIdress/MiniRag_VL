@@ -42,10 +42,10 @@ class DBProviderFactory:
         logger.error(f"Unsupported database provider: {provider}")
         return None
 
-    def close(self):
+    async def close(self):
         if self.mongo_connection:
-            self.mongo_connection.close()
+            await self.mongo_connection.close()
             logger.info("MongoDB connection closed.")
         elif self.db_engine:
-            self.db_engine.dispose()
+            await self.db_engine.dispose()
             logger.info("PostgreSQL engine disposed.")

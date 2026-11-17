@@ -135,7 +135,7 @@ class RAGController(BaseController):
             texts=texts,
             metadata=metadata,
             vectors=vectors,
-            chunks_id=chunk_ids,
+            chunk_ids=chunk_ids,
             record_ids=record_ids,
         ))
 
@@ -218,7 +218,7 @@ class RAGController(BaseController):
                 "heading_path": meta.get("heading_path"),
                 "chunking_strategy": meta.get("chunking_strategy"),
                 "score": round(float(doc.score), 4),
-                "record_id": doc.record_id,
+                "chunk_id": doc.chunk_id,
             }
             items.append({
                 "text": text,

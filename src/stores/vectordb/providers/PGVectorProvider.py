@@ -42,7 +42,6 @@ class PgVectorProvider(VectorDBInterface):
                     "SELECT 1 FROM pg_extension WHERE extname = 'vector'"
                 ))
                 extension_exists = result.scalar_one_or_none()
-                print(extension_exists)
                 if not extension_exists:
                     # Only create if it doesn't exist
                     await session.execute(sql_text("CREATE EXTENSION vector"))

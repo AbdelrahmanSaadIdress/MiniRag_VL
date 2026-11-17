@@ -84,15 +84,16 @@ async def index_project(request: Request, project_id: str, push_request: PushReq
 
         # embed leaves only; chunks from non-hierarchical strategies count as leaves
         leaves = [c for c in page_chunks if (c.chunk_metadata or {}).get("is_leaf", True)]
+        chunk_ids = [ c.id for c in page_chunks if (c.chunk_metadata or {}).get("is_leaf", True)]
         if not leaves:
             continue
 
         parent_texts = await _load_parent_texts(chunk_model, project.project_id, leaves, levels_up)
-
         # vector ids are derived from the chunks, so re-pushing never collides
         is_inserted = await rag_controller.index_into_vector_db(
             project=project,
             chunks=leaves,
+            chunks_ids=chunk_ids,
             do_reset=False,
             parent_texts=parent_texts,
             parent_levels_up=levels_up,
