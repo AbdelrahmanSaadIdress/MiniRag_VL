@@ -68,11 +68,20 @@ async def upload_file(
     asset_model = await request.app.AssetModel.create_instance(
         db_client=request.app.db_client
     )
+
+    file_data = {
+        "filename": file.filename,
+        "size": file.size,
+        "headers": dict(file.headers),
+        "content_type": file.content_type,
+    }
+
     asset_resource = request.app.Asset(
         asset_project_id=project.project_id,
         asset_type=AssetTypeEnum.FILE.value,
         asset_name=file_id,
         asset_size=file.size,
+        asset_config=file_data
     )
     asset_record = await asset_model.create_asset(asset=asset_resource)
 
