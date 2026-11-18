@@ -360,7 +360,7 @@ class ContextualChunker(BaseChunker):
         self.generate_fn = generate_fn
         self.name = f"CONTEXTUAL+{inner.name}"
         self.unit = inner.unit
-        self.logger = logging.getLogger(__name__)
+        self.logger = logging.getLogger("uvicorn")
 
     def _split(self, documents):
         return self.inner.split(documents)

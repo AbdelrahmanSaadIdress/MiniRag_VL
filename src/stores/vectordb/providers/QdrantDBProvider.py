@@ -25,7 +25,7 @@ class QdrantDBProvider(VectorDBInterface):
         self.db_path = db_path
         self.url = url
         self.api_key = api_key
-        self.logger = logging.getLogger(__name__)
+        self.logger = logging.getLogger("uvicorn.error")
 
         method = (distance_method or "").lower()      # accept "COSINE" and "cosine"
         if method == DistanceMethodEnums.COSINE.value:

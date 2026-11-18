@@ -26,7 +26,7 @@ class CohereProvider(LLMInterface):
         self.enums = CoHereEnums
 
 
-        self.logger = logging.getLogger(__name__)
+        self.logger = logging.getLogger("uvicorn")
 
     def set_generation_model(self, model_id: str):
         self.generation_model_id = model_id

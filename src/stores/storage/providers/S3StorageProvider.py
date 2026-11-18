@@ -18,7 +18,7 @@ class S3StorageProvider(StorageInterface):
     def __init__(self, endpoint_url: str, access_key: str, secret_key: str,
                 bucket: str, region: str = "us-east-1"):
         self.bucket = bucket
-        self.logger = logging.getLogger(__name__)
+        self.logger = logging.getLogger("uvicorn")
 
         self.client = boto3.client(
             "s3",

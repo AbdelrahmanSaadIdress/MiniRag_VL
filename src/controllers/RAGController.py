@@ -10,7 +10,7 @@ from .BaseController import BaseController
 from stores.llm.LLMEnums import DocumentTypeEnum
 from chunking.utils import pick_ancestor_id
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("uvicorn")
 
 
 class RAGStatus(Enum):

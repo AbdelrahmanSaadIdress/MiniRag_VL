@@ -13,7 +13,7 @@ class LocalStorageProvider(StorageInterface):
 
     def __init__(self, base_dir: str):
         self.base_dir = os.path.abspath(base_dir)
-        self.logger = logging.getLogger(__name__)
+        self.logger = logging.getLogger("uvicorn")
 
     def _resolve(self, key: str) -> str:
         path = os.path.abspath(os.path.join(self.base_dir, key))
