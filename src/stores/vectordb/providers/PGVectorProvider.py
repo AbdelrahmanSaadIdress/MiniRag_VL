@@ -1,6 +1,8 @@
 from typing import List
 import uuid
 
+from helpers import Settings, get_settings
+
 from ..VectorDBInterface import VectorDBInterface
 from ..VectorDBEnums import (DistanceMethodEnums, PgVectorDistanceMethodEnums,
                             PgVectorTableSchemeEnums, PgVectorIndexTypeEnums )
@@ -25,7 +27,7 @@ class PgVectorProvider(VectorDBInterface):
             self.distance_method = PgVectorDistanceMethodEnums.DOT.value
 
         
-        self.index_type = PgVectorDistanceMethodEnums.COSINE.value
+        self.index_type = get_settings().VECTOR_DB_INDEX_METHOD
 
         self.pgvector_table_prefix = PgVectorTableSchemeEnums._PREFIX.value
         self.default_index_name = lambda collection_name: f"{collection_name}_vector_idx"
@@ -272,7 +274,7 @@ class PgVectorProvider(VectorDBInterface):
                                     f'({PgVectorTableSchemeEnums.TEXT.value}, '
                                     f'{PgVectorTableSchemeEnums.VECTOR.value}, '
                                     f'{PgVectorTableSchemeEnums.METADATA.value}, '
-                                    f'{PgVectorTableSchemeEnums.CHUNK_ID.value}), '
+                                    f'{PgVectorTableSchemeEnums.CHUNK_ID.value}, '
                                     f'{PgVectorTableSchemeEnums.ID.value}) '
 
                                     f'VALUES (:text, :vector, :metadata, :chunk_id, :record_id)')
@@ -293,7 +295,7 @@ class PgVectorProvider(VectorDBInterface):
         vector = "[" + ",".join([ str(v) for v in vector ]) + "]"
         async with self.db_client() as session:
             async with session.begin():
-                search_sql = sql_text(f'SELECT {PgVectorTableSchemeEnums.TEXT.value} as text, SELECT {PgVectorTableSchemeEnums.CHUNK_ID.value} as chunk_id, SELECT {PgVectorTableSchemeEnums.METADATA.value} as metadata, 1 - ({PgVectorTableSchemeEnums.VECTOR.value} <=> :vector) as score'
+                search_sql = sql_text(f'SELECT {PgVectorTableSchemeEnums.TEXT.value} as text, {PgVectorTableSchemeEnums.CHUNK_ID.value} as chunk_id,  {PgVectorTableSchemeEnums.METADATA.value} as metadata, 1 - ({PgVectorTableSchemeEnums.VECTOR.value} <=> :vector) as score'
                                     f' FROM {collection_name}'
                                     ' ORDER BY score DESC '
                                     f'LIMIT {limit}'
