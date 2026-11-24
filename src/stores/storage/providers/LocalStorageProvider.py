@@ -37,6 +37,13 @@ class LocalStorageProvider(StorageInterface):
                 await f.write(chunk)
         self.logger.info("Finished writing file: %s", path)
 
+    async def save_bytes(self, key: str, data: bytes,
+                     content_type: str | None = None) -> None:
+        path = self._resolve(key)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        async with aiofiles.open(path, "wb") as f:
+            await f.write(data)
+
     @asynccontextmanager
     async def local_path(self, key: str):
         path = self._resolve(key)

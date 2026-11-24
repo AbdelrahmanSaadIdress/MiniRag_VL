@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from typing import List, Optional
+from typing import List, Optional, Literal
 
 from fastapi import APIRouter, Depends, UploadFile, status, Request
 from fastapi.responses import JSONResponse
@@ -8,10 +8,11 @@ from pydantic import BaseModel
 
 from helpers import get_settings, Settings
 from controllers import DataController, ProcessController
-from models.enums import ResponseSignal
+from models.enums import ResponseSignal, ProcessingEnum
 from models.enums.AssetTypeEnum import AssetTypeEnum
 from chunking import ChunkerFactory
 from stores.llm.LLMEnums import DocumentTypeEnum
+from loading import ImageSummarizer
 
 data_router = APIRouter(
     prefix="/api/v1",
@@ -107,6 +108,8 @@ async def list_chunking_strategies(app_settings: Settings = Depends(get_settings
 
 class FileProcessingRequest(BaseModel):
     file_id: Optional[str] = None
+    # Literal makes FastAPI reject unknown values with a 422 automatically
+    pdf_handling_strategy: Optional[Literal["Unstructured", "PyMuPDF"]] = None
     chunking_strategy: Optional[str] = None      # falls back to CHUNKING_STRATEGY
     base_strategy: Optional[str] = None          # only for CONTEXTUAL
     chunk_size: Optional[int] = None             # falls back to settings
@@ -123,39 +126,7 @@ async def process_endpoint(
     app_settings: Settings = Depends(get_settings),
 ):
     do_reset = process_request.do_reset
-    embedding_client = request.app.chunking_embedding_client
-    generation_client = request.app.chunking_generation_client
-
-    def generate(prompt: str):
-        # always pass a fresh chat_history: OpenAIProvider appends to it
-        return generation_client.generate_text(
-            message=prompt, chat_history=[], max_output_tokens=150, temperature=0.0
-        )
-
-    factory = ChunkerFactory(
-        app_settings,
-        embed_fn=lambda t: embedding_client.embed_text(
-            text=t, document_type=DocumentTypeEnum.DOCUMENT.value
-        ),
-        generate_fn=generate,
-    )
-
-    try:
-        chunker = factory.create(
-            strategy=process_request.chunking_strategy,
-            chunk_size=process_request.chunk_size,
-            chunk_overlap=process_request.overlap_size,
-            hierarchy_sizes=process_request.hierarchy_sizes,
-            base_strategy=process_request.base_strategy,
-        )
-    except ValueError as e:
-        return JSONResponse(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            content={
-                "signal": ResponseSignal.CHUNKING_CONFIG_ERROR.value,
-                "detail": str(e),
-            },
-        )
+    pdf_strategy = process_request.pdf_handling_strategy
 
     project_model = await request.app.ProjectModel.create_instance(
         db_client=request.app.db_client
@@ -166,8 +137,9 @@ async def process_endpoint(
         db_client=request.app.db_client
     )
 
-    # which files to process
+    # ── which files to process ──
     project_files_ids = {}
+    asset_record = None
     if process_request.file_id:
         asset_record = await asset_model.get_asset_record_by_id_and_name(
             asset_project_id=project.project_id,
@@ -186,7 +158,6 @@ async def process_endpoint(
             asset_type=AssetTypeEnum.FILE.value,
         )
         project_files_ids = {record.id: record.asset_name for record in project_files}
-
     if len(project_files_ids) == 0:
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -197,6 +168,67 @@ async def process_endpoint(
         project_id=project_id,
         storage_client=request.app.storage_client,
     )
+    summarizer = None
+    if pdf_strategy == "Unstructured":
+        vision = request.app.generation_client        # must be a vision-capable model
+        tp = request.app.template_parser
+
+        summarizer = ImageSummarizer(
+            call_fn=lambda jpeg, prompt: vision.generate_text(
+                message=prompt, chat_history=[], images=[jpeg],
+                max_output_tokens=600, temperature=0.0,
+            ),
+            prompt_fn=lambda title, caption, context: tp.get(
+                "rag", "image_summary_prompt",
+                {"title": title, "caption": caption, "context": context},
+            ),
+        )
+
+    # Unstructured chunks PDFs itself, so those files skip the chunker
+    def uses_unstructured(file_name: str) -> bool:
+        return (
+            pdf_strategy == "Unstructured"
+            and process_controller.get_file_extension(file_name) == ProcessingEnum.PDF.value
+        )
+
+    # ── build the chunker only if at least one file needs it ──
+    needs_chunker = any(not uses_unstructured(name) for name in project_files_ids.values())
+
+    chunker = None
+    if needs_chunker:
+        embedding_client = request.app.chunking_embedding_client
+        generation_client = request.app.chunking_generation_client
+
+        def generate(prompt: str):
+            # always pass a fresh chat_history: OpenAIProvider appends to it
+            return generation_client.generate_text(
+                message=prompt, chat_history=[], max_output_tokens=150, temperature=0.0
+            )
+
+        factory = ChunkerFactory(
+            app_settings,
+            embed_fn=lambda t: embedding_client.embed_text(
+                text=t, document_type=DocumentTypeEnum.DOCUMENT.value
+            ),
+            generate_fn=generate,
+        )
+
+        try:
+            chunker = factory.create(
+                strategy=process_request.chunking_strategy,
+                chunk_size=process_request.chunk_size,
+                chunk_overlap=process_request.overlap_size,
+                hierarchy_sizes=process_request.hierarchy_sizes,
+                base_strategy=process_request.base_strategy,
+            )
+        except ValueError as e:
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={
+                    "signal": ResponseSignal.CHUNKING_CONFIG_ERROR.value,
+                    "detail": str(e),
+                },
+            )
 
     chunk_model = await request.app.DataChunkModel.create_instance(
         db_client=request.app.db_client
@@ -205,7 +237,7 @@ async def process_endpoint(
     if do_reset == 1:
         if process_request.file_id:
             _ = await chunk_model.delete_chunks_by_asset_id(asset_id=asset_record.id)
-        else :  
+        else:
             _ = await chunk_model.delete_chunks_by_project_id(project_id=project.project_id)
 
     no_records = 0
@@ -215,34 +247,43 @@ async def process_endpoint(
 
         # 1. load the file (local disk or S3, depending on STORAGE_BACKEND)
         try:
-            file_content = await process_controller.get_file_content(file_id=file_id)
+            file_content = await process_controller.get_file_content(
+                file_id=file_id,
+                project_id=project_id,
+                pdf_handling_startegy=pdf_strategy,   # spelling matches ProcessController
+                summarize_image=summarizer,
+            )
         except FileNotFoundError:
             logger.error(f"File not found in storage: {file_id}")
             continue
-        except Exception as e:
-            logger.error(f"Error while reading file {file_id}: {e}")
+        except Exception:
+            logger.exception(f"Error while reading file {file_id}")   # full traceback
             continue
 
         if file_content is None:
             logger.error(f"Unsupported or unreadable file: {file_id}")
             continue
 
-        # 2. chunk it, once (off the event loop: chunkers are synchronous)
-        try:
-            file_chunks = await asyncio.to_thread(
-                process_controller.process_file_content,
-                file_content=file_content,
-                chunker=chunker,
-            )
-        except RuntimeError as e:  # e.g. contextualization failed for every chunk
-            logger.error(f"Chunking failed for {file_id}: {e}")
-            return JSONResponse(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                content={
-                    "signal": ResponseSignal.PROCESSING_FAILED.value,
-                    "detail": str(e),
-                },
-            )
+        # 2. chunk it (Unstructured PDFs come back already chunked)
+        if uses_unstructured(file_id):
+            file_chunks = file_content
+        else:
+            try:
+                # off the event loop: chunkers are synchronous
+                file_chunks = await asyncio.to_thread(
+                    process_controller.process_file_content,
+                    file_content=file_content,
+                    chunker=chunker,
+                )
+            except RuntimeError as e:  # e.g. contextualization failed for every chunk
+                logger.error(f"Chunking failed for {file_id}: {e}")
+                return JSONResponse(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    content={
+                        "signal": ResponseSignal.PROCESSING_FAILED.value,
+                        "detail": str(e),
+                    },
+                )
 
         if not file_chunks:
             logger.error(f"No chunks produced for {file_id}")
@@ -271,6 +312,7 @@ async def process_endpoint(
             "signal": ResponseSignal.PROCESSING_SUCCESS.value,
             "inserted_chunks": no_records,
             "processed_files": no_files,
-            "chunking_strategy": chunker.name,
+            "chunking_strategy": chunker.name if chunker else "Unstructured Chunking By Title",
+            "pdf_handling_strategy": pdf_strategy,
         }
     )

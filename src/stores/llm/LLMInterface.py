@@ -11,8 +11,9 @@ class LLMInterface(ABC):
         pass
 
     @abstractmethod
-    def generate_text(self, prompt: str, chat_history: list=[], max_output_tokens: int=None,
-                            temperature: float = None):
+    def generate_text(self, message: str, chat_history: list = None,
+                        max_output_tokens: int = None, temperature: float = None,
+                        images: list[bytes] = None, image_mime: str = "image/jpeg"):
         pass
 
     @abstractmethod

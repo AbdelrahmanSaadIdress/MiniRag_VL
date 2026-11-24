@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import uuid
+import time
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import List, Optional
@@ -83,6 +84,8 @@ class RAGController(BaseController):
                 out = client.embed_texts(batch, document_type=document_type)
             else:
                 out = [client.embed_text(text=t, document_type=document_type) for t in batch]
+
+            time.sleep(60)
 
             if not out or len(out) != len(batch) or any(not v for v in out):
                 raise RuntimeError(f"Embedding failed for batch starting at {i}")

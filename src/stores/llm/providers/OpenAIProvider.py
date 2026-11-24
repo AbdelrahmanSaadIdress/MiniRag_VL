@@ -1,6 +1,8 @@
 import logging
 from urllib import response
 from openai import OpenAI
+import base64
+
 
 from ..LLMInterface import LLMInterface
 from ..LLMEnums import OpenAIEnums
@@ -40,52 +42,42 @@ class OpenAIProvider(LLMInterface):
         self.embedding_model_id = model_id
         self.embedding_size = embedding_size
 
-    def generate_text(self, message: str, chat_history: list=[], max_output_tokens:
-                            int=None, temperature: float = None):
+    def generate_text(self, message: str, chat_history: list = None,
+                    max_output_tokens: int = None, temperature: float = None,
+                    images: list[bytes] = None, image_mime: str = "image/jpeg"):
         if not self.client:
             self.logger.error("OpenAI client was not set")
             return None
-
         if not self.generation_model_id:
             self.logger.error("Generation model for OpenAI was not set")
             return None
 
+        chat_history = [] if chat_history is None else chat_history
         max_output_tokens = max_output_tokens if max_output_tokens else self.default_generation_max_output_tokens
-        temperature = temperature if temperature else self.default_generation_temperature
+        temperature = temperature if temperature is not None else self.default_generation_temperature
 
-        chat_history.append(
-            self.construct_prompt(message=message, role=OpenAIEnums.USER.value)
-        )
+        if images:
+            content = [{"type": "text", "text": message}]
+            for raw in images:
+                b64 = base64.b64encode(raw).decode()
+                content.append({"type": "image_url",
+                                "image_url": {"url": f"data:{image_mime};base64,{b64}"}})
+            chat_history.append({"role": OpenAIEnums.USER.value, "content": content})
+        else:
+            chat_history.append(
+                self.construct_prompt(message=message, role=OpenAIEnums.USER.value)
+            )
 
-        response = self.client.chat.completions.create(
-            model = self.generation_model_id,
-            messages = chat_history,
-            max_tokens = max_output_tokens,
-            temperature = temperature
-        )
+        kwargs = dict(model=self.generation_model_id, messages=chat_history,
+                    max_tokens=max_output_tokens, temperature=temperature)
+        if self.generation_model_id != "openai/gpt-4o-mini":
+            kwargs["extra_body"] = {"reasoning": {"effort": "low"}}
 
-        if self.generation_model_id == "openai/gpt-4o-mini":
-            response = self.client.chat.completions.create(
-                        model = self.generation_model_id,
-                        messages = chat_history,
-                        max_tokens = max_output_tokens,
-                        temperature = temperature
-                    )
-        else :
-            response = self.client.chat.completions.create(
-                    model=self.generation_model_id,
-                    messages=chat_history,
-                    max_tokens=max_output_tokens,
-                    extra_body={"reasoning": {"effort": "low"}},
-                    temperature = temperature
-                )
+        response = self.client.chat.completions.create(**kwargs)
 
-
-
-        if not response or not response.choices or len(response.choices) == 0 or not response.choices[0].message:
+        if not response or not response.choices or not response.choices[0].message:
             self.logger.error("Error while generating text with OpenAI")
             return None
-
         return response.choices[0].message.content
 
     def embed_text(self, text: str, document_type: str = None): 

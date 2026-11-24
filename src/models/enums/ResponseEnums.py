@@ -21,3 +21,4 @@ class ResponseSignal(Enum):
     RAG_ANSWER_SUCCESS = "rag_answer_success"
     CHUNKING_CONFIG_ERROR = "chunking_config_error"
     RAG_NO_CONTEXT = "rag_no_context"
+    PDF_HANDLING_CONFIG_ERROR = "wrong_pdf_handling_strategy"

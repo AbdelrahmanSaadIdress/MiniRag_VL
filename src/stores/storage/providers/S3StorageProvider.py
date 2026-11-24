@@ -59,6 +59,13 @@ class S3StorageProvider(StorageInterface):
         )
         self.logger.info("Uploaded to s3://%s/%s", self.bucket, key)
 
+    async def save_bytes(self, key: str, data: bytes,
+                     content_type: str | None = None) -> None:
+        kwargs = {"ContentType": content_type} if content_type else {}
+        await asyncio.to_thread(
+            self.client.put_object, Bucket=self.bucket, Key=key, Body=data, **kwargs
+        )
+
     @asynccontextmanager
     async def local_path(self, key: str):
         suffix = os.path.splitext(key)[-1]       # loaders rely on the extension

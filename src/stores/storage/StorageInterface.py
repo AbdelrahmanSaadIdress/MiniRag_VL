@@ -20,6 +20,11 @@ class StorageInterface(ABC):
         """Store the uploaded file under `key`. Raises on failure."""
 
     @abstractmethod
+    async def save_bytes(self, key: str, data: bytes,
+                        content_type: str | None = None) -> None:
+        """Store raw bytes under `key`. Raises on failure."""
+
+    @abstractmethod
     def local_path(self, key: str) -> AbstractAsyncContextManager:
         """Async context manager yielding a local file path for `key`."""
 

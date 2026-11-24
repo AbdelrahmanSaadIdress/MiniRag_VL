@@ -1,5 +1,5 @@
 from .LLMEnums import LLMEnums
-from .providers import OpenAIProvider, CoHereProvider
+from .providers import OpenAIProvider, CohereProvider
 
 class LLMProviderFactory:
     def __init__(self, config: dict):
@@ -15,7 +15,7 @@ class LLMProviderFactory:
                 default_generation_temperature=default_generation_temperature
             )
         elif provider == LLMEnums.COHERE.value:
-            return CoHereProvider(
+            return CohereProvider(
                 api_key=self.config.COHERE_API_KEY,
                 default_input_max_characters=default_input_max_characters,
                 default_generation_max_output_tokens=default_generation_max_output_tokens,

@@ -31,3 +31,20 @@ footer_prompt = Template("\n".join([
     "",
     "## Answer:",
 ]))
+
+image_summary_prompt = Template("\n".join([
+    "You are indexing a figure from a document for a search system.",
+    "Document: $title",
+    "Caption: $caption",
+    "Text near the figure: $context",
+    "",
+    "Write a self-contained description of the image for retrieval:",
+    "1. Say what kind of visual it is (architecture diagram, line chart, ...).",
+    "2. Describe its structure and how the parts relate.",
+    "3. Transcribe every visible label, axis title, legend entry and number exactly.",
+    "4. State the main takeaway in one sentence.",
+    "Use only what is visible in the image or stated in the caption and context. Do not guess.",
+    "Write in the same language as the document text.",
+    "If the image is purely decorative (logo, icon, blank), reply exactly: SKIP",
+    "Plain prose, 80-150 words, no markdown.",
+]))

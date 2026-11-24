@@ -3,6 +3,7 @@ from ..LLMEnums import CoHereEnums, DocumentTypeEnum
 
 import cohere
 import logging
+import base64
 
 
 class CohereProvider(LLMInterface):
@@ -22,7 +23,7 @@ class CohereProvider(LLMInterface):
         self.embedding_model_id = None
         self.embedding_size = None
 
-        self.client = cohere.Client(api_key=self.api_key)
+        self.client = cohere.ClientV2(api_key=self.api_key)
         self.enums = CoHereEnums
 
 
@@ -36,35 +37,47 @@ class CohereProvider(LLMInterface):
         self.embedding_model_id = model_id
         self.embedding_size = embedding_size
 
-    
-    def generate_text(self, message: str, chat_history: list=[], max_output_tokens:
-                            int=None, temperature: float = None):
+    def generate_text(self, message: str, chat_history: list = None,
+                  max_output_tokens: int = None, temperature: float = None,
+                  images: list[bytes] = None, image_mime: str = "image/jpeg"):
         if not self.client:
             self.logger.error("Cohere client was not set")
             return None
-
         if not self.generation_model_id:
             self.logger.error("Generation model for Cohere was not set")
             return None
 
+        # copy so the caller's list isn't mutated
+        chat_history = [] if chat_history is None else list(chat_history)
         max_output_tokens = max_output_tokens if max_output_tokens else self.default_generation_max_output_tokens
-        temperature = temperature if temperature else self.default_generation_temperature
+        temperature = temperature if temperature is not None else self.default_generation_temperature
+
+        if images:
+            content = [{"type": "text", "text": self.process_message(message)}]
+            for raw in images:
+                b64 = base64.b64encode(raw).decode()
+                content.append({"type": "image_url",
+                                "image_url": {"url": f"data:{image_mime};base64,{b64}"}})
+            chat_history.append({"role": CoHereEnums.USER.value, "content": content})
+        else:
+            chat_history.append(
+                self.construct_prompt(message=self.process_message(message),
+                                    role=CoHereEnums.USER.value)
+            )
 
         response = self.client.chat(
-            model = self.generation_model_id,
-            chat_history = chat_history,
-            message = self.process_text(message),
-            temperature = temperature,
-            max_tokens = max_output_tokens
+            model=self.generation_model_id,
+            messages=chat_history,
+            temperature=temperature,
+            max_tokens=max_output_tokens,
         )
 
-        if not response or not response.text:
+        if not response or not response.message or not response.message.content:
             self.logger.error("Error while generating text with CoHere")
             return None
-        
-        return response.text
+        return response.message.content[0].text
 
-
+    
     def embed_text(self, text: str, document_type: str = None): 
         if not self.client:
             self.logger.error("CoHere client was not set")
@@ -80,7 +93,7 @@ class CohereProvider(LLMInterface):
 
         response = self.client.embed(
             model = self.embedding_model_id,
-            texts = [self.process_text(text)],
+            texts = [self.process_message(text)],
             input_type = input_type,
             embedding_types=['float'],
         )
