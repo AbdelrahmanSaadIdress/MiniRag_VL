@@ -6,7 +6,7 @@ scrape_configs:
 
   - job_name: 'fastapi'
     static_configs:
-      - targets: ['fastapi:8000']
+      - targets: ['host.docker.internal:5000']   # use 'fastapi:8000' once the container is enabled
     metrics_path: '/TrhBVe_m5gg2002_E5VVqS'
 
   - job_name: 'node-exporter'
@@ -28,4 +28,4 @@ scrape_configs:
 
   - job_name: mongodb
     static_configs:
-      - targets: ["mongo-exporter:9216"]
+      - targets: ["mongodb-exporter:9216"]
