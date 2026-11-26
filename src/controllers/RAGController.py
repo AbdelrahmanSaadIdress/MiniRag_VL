@@ -85,7 +85,8 @@ class RAGController(BaseController):
             else:
                 out = [client.embed_text(text=t, document_type=document_type) for t in batch]
 
-            time.sleep(60)
+            if self.app_settings.EMBEDDING_BATCH_SLEEP_SECONDS > 0:
+                time.sleep(self.app_settings.EMBEDDING_BATCH_SLEEP_SECONDS)
 
             if not out or len(out) != len(batch) or any(not v for v in out):
                 raise RuntimeError(f"Embedding failed for batch starting at {i}")
@@ -163,9 +164,11 @@ class RAGController(BaseController):
     # ───────────────────────────── retrieval ─────────────────────────────
 
     async def search_vector_db_collection(self, project, text: str, limit: int = 10,
-                                        score_threshold: Optional[float] = None):
+                                        score_threshold: Optional[float] = None,
+                                        query_vector: Optional[list] = None):
         """Return a list of RetrievedDocument ([] when nothing matches),
-        or None when the search itself failed."""
+        or None when the search itself failed. Pass `query_vector` to reuse
+        an embedding that was already computed."""
         threshold = score_threshold
         if threshold is None:
             threshold = self.app_settings.RETRIEVAL_SCORE_THRESHOLD or None
@@ -173,10 +176,12 @@ class RAGController(BaseController):
         collection_name = self._collection(project)
 
         try:
-            vector = await asyncio.to_thread(
-                self.embedding_client.embed_text,
-                text=text, document_type=DocumentTypeEnum.QUERY.value,
-            )
+            vector = query_vector
+            if not vector:
+                vector = await asyncio.to_thread(
+                    self.embedding_client.embed_text,
+                    text=text, document_type=DocumentTypeEnum.QUERY.value,
+                )
             if not vector:
                 raise RuntimeError("Query embedding failed")
             return await self.vectordb_client.search_by_vector(
@@ -188,6 +193,7 @@ class RAGController(BaseController):
         except Exception:
             logger.exception("Vector search failed")
             return None
+
 
     # ───────────────────────────── context assembly ─────────────────────────────
 
@@ -233,10 +239,14 @@ class RAGController(BaseController):
     # ───────────────────────────── answering ─────────────────────────────
 
     async def answer_rag_question(self, project, query: str, limit: int = 10,
-                                  score_threshold: Optional[float] = None) -> RAGResult:
-        # 1. retrieve
+                                score_threshold: Optional[float] = None,
+                                query_vector: Optional[list] = None,
+                                summary: Optional[str] = None,
+                                recent_turns: Optional[list] = None) -> RAGResult:
+        # 1. retrieve (`query` is the standalone question)
         docs = await self.search_vector_db_collection(
-            project=project, text=query, limit=limit, score_threshold=score_threshold,
+            project=project, text=query, limit=limit,
+            score_threshold=score_threshold, query_vector=query_vector,
         )
         if docs is None:
             return RAGResult(status=RAGStatus.SEARCH_FAILED)
@@ -250,6 +260,10 @@ class RAGController(BaseController):
 
         # 3. build the prompts
         system_prompt = self.template_parser.get("rag", "system_prompt", {})
+        if summary:
+            system_prompt += "\n\n" + self.template_parser.get(
+                "chat", "history_summary_block", {"summary": summary}
+            )
         documents_prompts = "\n".join(
             self.template_parser.get("rag", "document_prompt", {
                 "doc_num": idx + 1,
@@ -259,18 +273,22 @@ class RAGController(BaseController):
         )
         footer_prompt = self.template_parser.get("rag", "footer_prompt", {"query": query})
         full_prompt = "\n\n".join([documents_prompts, footer_prompt])
-
+        
+        client = self.generation_client
         chat_history = [
-            self.generation_client.construct_prompt(
-                message=system_prompt,
-                role=self.generation_client.enums.SYSTEM.value,
-            )
+            client.construct_prompt(message=system_prompt, role=client.enums.SYSTEM.value)
         ]
+        for turn in recent_turns or []:
+            if turn.response_text:
+                chat_history.append(client.construct_prompt(
+                    message=turn.question_text, role=client.enums.USER.value))
+                chat_history.append(client.construct_prompt(
+                    message=turn.response_text, role=client.enums.ASSISTANT.value))
 
         # 4. generate (pass a copy: providers append to the list they receive)
         try:
             answer = await asyncio.to_thread(
-                self.generation_client.generate_text,
+                client.generate_text,
                 message=full_prompt,
                 chat_history=list(chat_history),
             )
@@ -285,7 +303,6 @@ class RAGController(BaseController):
                 status=RAGStatus.GENERATION_FAILED, sources=sources,
                 full_prompt=full_prompt, chat_history=chat_history,
             )
-
         return RAGResult(
             status=RAGStatus.OK, answer=answer, sources=sources,
             full_prompt=full_prompt, chat_history=chat_history,

@@ -2,13 +2,15 @@ import logging
 from dataclasses import asdict
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from chunking.utils import pick_ancestor_id
-from controllers import RAGController
 from controllers.RAGController import RAGStatus
+from controllers import RAGController, RouterController, HistoryController, ChatController
+from controllers.ChatController import ChatStatus, NO_CONTEXT_MESSAGE
+from models.enums import ResponseSignal, RouteEnum
 from helpers import get_settings, Settings
 from models.enums import ResponseSignal
 
@@ -27,7 +29,21 @@ def _build_controller(request: Request) -> RAGController:
         embedding_client=request.app.embedding_client,
         template_parser=request.app.template_parser,
     )
-
+async def _build_chat_controller(request: Request, project_model) -> ChatController:
+    app = request.app
+    session_model = await app.SessionModel.create_instance(db_client=app.db_client)
+    question_model = await app.QuestionModel.create_instance(db_client=app.db_client)
+    return ChatController(
+        rag_controller=_build_controller(request),
+        router=RouterController(app.generation_client, app.template_parser),
+        history=HistoryController(session_model, question_model,
+                                app.generation_client, app.template_parser),
+        project_model=project_model,
+        session_model=session_model,
+        question_model=question_model,
+        embedding_client=app.embedding_client,
+        chat_question_cls=app.ChatQuestion,
+    )
 
 async def _load_parent_texts(chunk_model, project_id, leaves, levels_up: int) -> dict:
     """Hierarchical chunking: fetch the parent chunk text of each leaf."""
@@ -105,6 +121,7 @@ async def index_project(request: Request, project_id: str, push_request: PushReq
             )
         inserted += len(leaves)
 
+    await project_model.bump_index_version(project.project_id)   # invalidates the semantic cache
     return JSONResponse(content={
         "signal": ResponseSignal.INSERT_INTO_VECTORDB_SUCCESS.value,
         "inserted_items_count": inserted,
@@ -173,49 +190,85 @@ async def search_index(request: Request, project_id: str, search_request: Search
 # ───────────────────────────── answer ─────────────────────────────
 
 class AnswerRequest(SearchRequest):
+    session_id: Optional[str] = None    # omit to start a new conversation
     debug: Optional[bool] = False       # include full_prompt and chat_history
 
-
 @rag_router.post("/index/answer/{project_id}")
-async def answer_rag(request: Request, project_id: str, answer_request: AnswerRequest):
-    project_model = await request.app.ProjectModel.create_instance(
-        db_client=request.app.db_client
-    )
-    project = await project_model.get_project_or_create_one(project_id=project_id)
+async def answer_rag(request: Request, project_id: str, answer_request: AnswerRequest,
+                    background_tasks: BackgroundTasks):
+    app = request.app
+    if getattr(app, "SessionModel", None) is None:
+        return JSONResponse(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            content={"signal": ResponseSignal.RAG_ANSWER_ERROR.value,
+                    "detail": "Chat history requires DB_PROVIDER=POSTGRESQL"},
+        )
 
-    result = await _build_controller(request).answer_rag_question(
+    project_model = await app.ProjectModel.create_instance(db_client=app.db_client)
+    project = await project_model.get_project(project_id=project_id)
+    if project is None:
+        return JSONResponse(
+            status_code=status.HTTP_404_NOT_FOUND,
+            content={"signal": ResponseSignal.PROJECT_NOT_FOUND_ERROR.value},
+        )
+
+    chat = await _build_chat_controller(request, project_model)
+    result = await chat.answer(
         project=project,
-        query=answer_request.text,
-        limit=answer_request.limit,
+        question=answer_request.text,
+        session_uuid=answer_request.session_id,
+        limit=answer_request.limit or 5,
         score_threshold=answer_request.score_threshold,
     )
 
-    if result.status == RAGStatus.NO_CONTEXT:
-        # nothing relevant was found: say so instead of letting the LLM guess
+    if result.status == ChatStatus.SESSION_NOT_FOUND:
+        return JSONResponse(status_code=status.HTTP_404_NOT_FOUND,
+                            content={"signal": ResponseSignal.SESSION_NOT_FOUND_ERROR.value})
+    if result.status == ChatStatus.SESSION_PROJECT_MISMATCH:
+        return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST,
+                            content={"signal": ResponseSignal.SESSION_PROJECT_MISMATCH.value})
+
+    # fold old turns into the summary AFTER the response is sent
+    if result.needs_summary and result.session_pk is not None:
+        background_tasks.add_task(chat.history.summarize_if_needed, result.session_pk)
+
+    content = {
+        "session_id": result.session_uuid,
+        "route": result.route.value if result.route else None,
+        "answer_source": result.answer_source,
+    }
+
+    if result.status == ChatStatus.BLOCKED:
+        signal = (ResponseSignal.RAG_OTHER_PROJECT
+                if result.route == RouteEnum.OTHER_PROJECT
+                else ResponseSignal.RAG_OUT_OF_SCOPE)
         return JSONResponse(content={
-            "signal": ResponseSignal.RAG_NO_CONTEXT.value,
-            "answer": None,
-            "message": "I couldn't find relevant information in the documents.",
+            **content, "signal": signal.value, "answer": None,
+            "message": result.message, "suggested_project_id": result.suggested_project_id,
             "sources": [],
         })
 
-    if result.status != RAGStatus.OK:
-        logger.error("RAG answer failed: %s", result.status.value)
+    if result.status == ChatStatus.NO_CONTEXT:
+        return JSONResponse(content={
+            **content, "signal": ResponseSignal.RAG_NO_CONTEXT.value,
+            "answer": None, "message": NO_CONTEXT_MESSAGE, "sources": [],
+        })
+
+    if result.status != ChatStatus.OK:
+        logger.error("RAG answer failed: %s", result.detail)
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={
-                "signal": ResponseSignal.RAG_ANSWER_ERROR.value,
-                "detail": result.status.value,
-            },
+            content={**content, "signal": ResponseSignal.RAG_ANSWER_ERROR.value,
+                    "detail": result.detail},
         )
 
-    content = {
+    content.update({
         "signal": ResponseSignal.RAG_ANSWER_SUCCESS.value,
         "answer": result.answer,
         "sources": result.sources,
-    }
-    if answer_request.debug:
-        content["full_prompt"] = result.full_prompt
-        content["chat_history"] = result.chat_history
+    })
+    if answer_request.debug and result.rag_result:
+        content["full_prompt"] = result.rag_result.full_prompt
+        content["chat_history"] = result.rag_result.chat_history
 
     return JSONResponse(content=content)

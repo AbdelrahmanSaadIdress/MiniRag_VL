@@ -13,6 +13,8 @@ system_prompt = Template("\n".join([
     "You have to generate response in the same language as the user's query.",
     "Be polite and respectful to the user.",
     "Be precise and concise in your response. Avoid unnecessary information.",
+    "The conversation summary and previous turns are context only: use them to understand the question, never as a source of facts.",
+    "Every fact in your answer must come from the provided documents.",
 ]))
 
 #### Document ####

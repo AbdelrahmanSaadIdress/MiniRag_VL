@@ -4,7 +4,7 @@ from .BaseDataModel import PostgresqlBaseDataModel
 from .schemas.project import Project
 from .BaseDataModel import PostgresqlBaseDataModel
 from sqlalchemy.future import select
-from sqlalchemy import func
+from sqlalchemy import func, update
 
 from models.DBInterface import ProjectModelInterface
 
@@ -80,3 +80,42 @@ class PostgresqlProjectModel(ProjectModelInterface, PostgresqlBaseDataModel):
                 await session.delete(project)
             await session.commit()
         return True
+
+    async def set_project_description(self, project_id: str, description: str) -> Project | None:
+        async with self.db_client() as session:
+            async with session.begin():
+                result = await session.execute(
+                    select(Project).where(Project.project_id == project_id)
+                )
+                project = result.scalar_one_or_none()
+                if project is None:
+                    return None
+                project.project_description = (description or "").strip() or None
+        return project
+
+    async def bump_index_version(self, project_id: str) -> int | None:
+        """Invalidates the semantic cache of the project."""
+        async with self.db_client() as session:
+            async with session.begin():
+                result = await session.execute(
+                    update(Project)
+                    .where(Project.project_id == project_id)
+                    .values(index_version=Project.index_version + 1)
+                    .returning(Project.index_version)
+                )
+                return result.scalar_one_or_none()
+
+    async def get_other_projects(self, exclude_project_id: str, limit: int = 10):
+        """Other projects that have a description (what the router can redirect to)."""
+        async with self.db_client() as session:
+            result = await session.execute(
+                select(Project)
+                .where(
+                    Project.project_id != exclude_project_id,
+                    Project.project_description.is_not(None),
+                    Project.project_description != "",
+                )
+                .order_by(Project.project_id)
+                .limit(limit)
+            )
+            return result.scalars().all()

@@ -15,6 +15,17 @@ class DBProviderFactory:
         self.mongo_connection = None
         self.db_engine = None
 
+    def create_chat_models(self, provider: str):
+        """(SessionModel, QuestionModel, ChatSession, ChatQuestion), or Nones when
+        chat history is not implemented for the provider. Call after create()."""
+        if provider == DBEnums.POSTGRESQL.value:
+            from .providers.postgresql import PostgresqlChatSessionModel, PostgresqlChatQuestionModel
+            from .providers.postgresql.schemas import ChatSession, ChatQuestion
+            return PostgresqlChatSessionModel, PostgresqlChatQuestionModel, ChatSession, ChatQuestion
+
+        logger.warning("Chat history is only implemented for PostgreSQL")
+        return None, None, None, None
+
     def create(self, provider: str):
         if provider == DBEnums.POSTGRESQL.value:
             logger.info("Creating PostgreSQL provider")

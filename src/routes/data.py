@@ -4,7 +4,7 @@ from typing import List, Optional, Literal
 
 from fastapi import APIRouter, Depends, UploadFile, status, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from helpers import get_settings, Settings
 from controllers import DataController, ProcessController
@@ -20,6 +20,81 @@ data_router = APIRouter(
 )
 logger = logging.getLogger("uvicorn.error")
 
+
+class DescriptionRequest(BaseModel):
+    description: str = Field(..., min_length=10, max_length=2000)
+
+
+def _not_supported(request: Request):
+    if getattr(request.app, "SessionModel", None) is None:
+        return JSONResponse(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            content={"detail": "Project descriptions require DB_PROVIDER=POSTGRESQL"},
+        )
+    return None
+
+
+@data_router.put("/{project_id}/description")
+async def set_description(request: Request, project_id: str, body: DescriptionRequest):
+    if (resp := _not_supported(request)):
+        return resp
+    project_model = await request.app.ProjectModel.create_instance(db_client=request.app.db_client)
+    project = await project_model.set_project_description(project_id, body.description)
+    if project is None:
+        return JSONResponse(status_code=status.HTTP_404_NOT_FOUND,
+                            content={"signal": ResponseSignal.PROJECT_NOT_FOUND_ERROR.value})
+    return {
+        "signal": ResponseSignal.PROJECT_DESCRIPTION_UPDATED.value,
+        "project_id": project.project_id,
+        "description": project.project_description,
+    }
+
+
+async def _sample_chunks(chunk_model, project_id: str, k: int = 12) -> list:
+    """Chunks spread over the start, middle and end of the project."""
+    first, total_pages = await chunk_model.get_project_chunks(
+        project_id=project_id, page_no=1, page_size=50)
+    pool = list(first)
+    for page in sorted({total_pages // 2, total_pages}):
+        if page > 1:
+            rows, _ = await chunk_model.get_project_chunks(
+                project_id=project_id, page_no=page, page_size=50)
+            pool.extend(rows)
+    step = max(1, len(pool) // k)
+    return pool[::step][:k]
+
+
+@data_router.post("/{project_id}/description/generate")
+async def generate_description(request: Request, project_id: str, save: bool = False):
+    if (resp := _not_supported(request)):
+        return resp
+    app = request.app
+
+    project_model = await app.ProjectModel.create_instance(db_client=app.db_client)
+    if await project_model.get_project(project_id=project_id) is None:
+        return JSONResponse(status_code=status.HTTP_404_NOT_FOUND,
+                            content={"signal": ResponseSignal.PROJECT_NOT_FOUND_ERROR.value})
+
+    chunk_model = await app.DataChunkModel.create_instance(db_client=app.db_client)
+    chunks = await _sample_chunks(chunk_model, project_id)
+    if not chunks:
+        return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST,
+                            content={"signal": ResponseSignal.NO_CHUNKS_ERROR.value})
+
+    excerpts = "\n\n".join(f"[{i + 1}] {c.chunk_text[:600]}" for i, c in enumerate(chunks))
+    prompt = app.template_parser.get("chat", "project_description_prompt", {"excerpts": excerpts})
+    text = await asyncio.to_thread(
+        app.generation_client.generate_text,
+        message=prompt, chat_history=[], max_output_tokens=300, temperature=0.2,
+    )
+    if not text or not text.strip():
+        return JSONResponse(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                            content={"detail": "Description generation failed"})
+
+    description = " ".join(text.split())
+    if save:
+        await project_model.set_project_description(project_id, description)
+    return {"project_id": project_id, "description": description, "saved": save}
 
 # ───────────────────────────── Upload ─────────────────────────────
 

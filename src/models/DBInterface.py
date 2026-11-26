@@ -14,6 +14,15 @@ class ProjectModelInterface(BaseDataModelInterface):
     @abstractmethod
     async def get_project(self, project_id: str): ...
 
+    async def set_project_description(self, project_id: str, description: str):
+        return None
+
+    async def bump_index_version(self, project_id: str):
+        return None
+
+    async def get_other_projects(self, exclude_project_id: str, limit: int = 10):
+        return []
+
     @abstractmethod
     async def get_project_or_create_one(self, project_id: str): ...
 
@@ -80,3 +89,30 @@ class DataChunkModelInterface(BaseDataModelInterface):
 
     @abstractmethod
     async def get_chunks_by_node_ids(self, project_id: str, node_ids: list): ...
+
+
+class SessionModelInterface(BaseDataModelInterface):
+    @abstractmethod
+    async def create_session(self, project_id: str): ...
+
+    @abstractmethod
+    async def get_session_by_uuid(self, session_uuid: str): ...
+
+    @abstractmethod
+    async def get_session_by_id(self, session_id: int): ...
+
+    @abstractmethod
+    async def update_summary(self, session_id: int, expected_version: int,
+                            summary: str, summarized_until_question_id: int) -> bool: ...
+
+
+class QuestionModelInterface(BaseDataModelInterface):
+    @abstractmethod
+    async def create_question(self, question, embedding=None): ...
+
+    @abstractmethod
+    async def get_unsummarized_questions(self, session_id: int, after_id: int = 0, limit=None): ...
+
+    @abstractmethod
+    async def find_cached_answer(self, project_id: str, index_version: int,
+                                vector: list, min_score: float): ...

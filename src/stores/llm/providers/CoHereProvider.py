@@ -38,8 +38,8 @@ class CohereProvider(LLMInterface):
         self.embedding_size = embedding_size
 
     def generate_text(self, message: str, chat_history: list = None,
-                  max_output_tokens: int = None, temperature: float = None,
-                  images: list[bytes] = None, image_mime: str = "image/jpeg"):
+                max_output_tokens: int = None, temperature: float = None,
+                images: list[bytes] = None, image_mime: str = "image/jpeg"):
         if not self.client:
             self.logger.error("Cohere client was not set")
             return None
@@ -110,5 +110,5 @@ class CohereProvider(LLMInterface):
     def construct_prompt(self, message: str, role: str):
         return {
             "role":role,
-            "content":self.process_message(message)
+            "content":message
         }  

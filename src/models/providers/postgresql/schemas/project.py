@@ -1,4 +1,4 @@
-from sqlalchemy import Column, DateTime, String, CheckConstraint, func
+from sqlalchemy import Column, String, Text, Integer, CheckConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship, validates
 import uuid
@@ -12,16 +12,15 @@ class Project(SQLAlchemyBase):
     project_id = Column(String, primary_key=True)  # primary key is already indexed
     project_uuid = Column(UUID(as_uuid=True), default=uuid.uuid4, unique=True, nullable=False)
 
-    # created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
-    # updated_at = Column(
-    #     DateTime(timezone=True),
-    #     server_default=func.now(),
-    #     onupdate=func.now(),
-    #     nullable=False,
-    # )
+    # what this project's documents cover; used by the scope router
+    project_description = Column(Text, nullable=True)
+
+    # bumped on every re-process / re-index; invalidates the semantic cache
+    index_version = Column(Integer, nullable=False, default=1, server_default="1")
 
     assets = relationship("Asset", back_populates="project")
     chunks = relationship("DataChunk", back_populates="project")
+    sessions = relationship("ChatSession", back_populates="project")
 
     __table_args__ = (
         CheckConstraint("project_id ~ '^[A-Za-z0-9]+$'", name="project_id_alnum_check"),

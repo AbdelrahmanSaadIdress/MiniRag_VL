@@ -38,6 +38,8 @@ async def lifespan(app: FastAPI):
 
     app.db_provider_factory = DBProviderFactory(app_settings)
     app.db_client, app.ProjectModel, app.DataChunkModel, app.AssetModel, app.Project, app.DataChunk, app.Asset = app.db_provider_factory.create(provider=app_settings.DB_PROVIDER)
+    app.SessionModel, app.QuestionModel, app.ChatSession, app.ChatQuestion = app.db_provider_factory.create_chat_models(provider=app_settings.DB_PROVIDER)
+
 
     llm_provider_factory = LLMProviderFactory(app_settings)
     vectordb_provider_factory = VectorDBProviderFactory(app_settings)
@@ -79,6 +81,7 @@ async def lifespan(app: FastAPI):
         db_client=app.db_client
     )
     await app.vectordb_client.connect()
+
 
     app.template_parser = TemplateParser(language=app_settings.TEMPLATE_LANGUAGE, default_language=app_settings.TEMPLATE_DEFAULT_LANGUAGE)
 

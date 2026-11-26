@@ -15,19 +15,17 @@ import logging
 class PgVectorProvider(VectorDBInterface):
 
     def __init__(self, db_client, default_vector_size: int = 786,
-                    distance_method: str = None, index_threshold: int=100):
+            distance_method: str = None, index_method: str = None,
+            index_threshold: int = 100):
         self.db_client = db_client
         self.default_vector_size = default_vector_size
-        
-        self.index_threshold = index_threshold
+        self.index_threshold = index_threshold or 100
 
-        if distance_method == DistanceMethodEnums.COSINE.value:
-            self.distance_method = PgVectorDistanceMethodEnums.COSINE.value
-        elif distance_method == DistanceMethodEnums.DOT.value:
+        self.distance_method = PgVectorDistanceMethodEnums.COSINE.value
+        if distance_method == DistanceMethodEnums.DOT.value:
             self.distance_method = PgVectorDistanceMethodEnums.DOT.value
 
-        
-        self.index_type = get_settings().VECTOR_DB_INDEX_METHOD
+        self.index_type = index_method or get_settings().VECTOR_DB_INDEX_METHOD
 
         self.pgvector_table_prefix = PgVectorTableSchemeEnums._PREFIX.value
         self.default_index_name = lambda collection_name: f"{collection_name}_vector_idx"
@@ -229,8 +227,6 @@ class PgVectorProvider(VectorDBInterface):
 
         return True
 
-
-
     async def insert_many(self, collection_name: str, texts: list,
                         vectors: list, metadata: list = None, chunk_ids: list = None,
                         record_ids: list = None, batch_size: int = 50):
@@ -240,7 +236,7 @@ class PgVectorProvider(VectorDBInterface):
             self.logger.error(f"Can not insert new records to non-existed collection: {collection_name}")
             return False
         
-        if len(vectors) != len(record_ids):
+        if len(vectors) != len(texts):
             self.logger.error(f"Invalid data items for collection: {collection_name}")
             return False
         
@@ -253,64 +249,76 @@ class PgVectorProvider(VectorDBInterface):
                     batch_texts = texts[i:i+batch_size]
                     batch_vectors = vectors[i:i + batch_size]
                     batch_metadata = metadata[i:i + batch_size]
-                    batch_record_ids = record_ids[i:i + batch_size]
                     batch_chunk_ids = chunk_ids[i:i + batch_size]
 
 
                     values = []
 
-                    for _text, _vector, _metadata, _record_id, _chunk_id in zip(batch_texts, batch_vectors, batch_metadata, batch_record_ids, batch_chunk_ids):
-                        
+                    for _text, _vector, _metadata, _chunk_id in zip(
+                            batch_texts, batch_vectors, batch_metadata, batch_chunk_ids):
                         metadata_json = json.dumps(_metadata, ensure_ascii=False) if _metadata is not None else "{}"
                         values.append({
                             'text': _text,
-                            'vector': "[" + ",".join([ str(v) for v in _vector ]) + "]",
+                            'vector': "[" + ",".join(str(v) for v in _vector) + "]",
                             'metadata': metadata_json,
                             'chunk_id': _chunk_id,
-                            'record_id': _record_id
                         })
-                    
-                    batch_insert_sql = sql_text(f'INSERT INTO {collection_name} '
-                                    f'({PgVectorTableSchemeEnums.TEXT.value}, '
-                                    f'{PgVectorTableSchemeEnums.VECTOR.value}, '
-                                    f'{PgVectorTableSchemeEnums.METADATA.value}, '
-                                    f'{PgVectorTableSchemeEnums.CHUNK_ID.value}, '
-                                    f'{PgVectorTableSchemeEnums.ID.value}) '
 
-                                    f'VALUES (:text, :vector, :metadata, :chunk_id, :record_id)')
-                    
+                    batch_insert_sql = sql_text(
+                        f'INSERT INTO {collection_name} '
+                        f'({PgVectorTableSchemeEnums.ID.value}, {PgVectorTableSchemeEnums.TEXT.value}, '
+                        f'{PgVectorTableSchemeEnums.VECTOR.value}, {PgVectorTableSchemeEnums.METADATA.value}, '
+                        f'{PgVectorTableSchemeEnums.CHUNK_ID.value}) '
+                        'VALUES (:chunk_id, :text, CAST(CAST(:vector AS text) AS vector), '
+                        'CAST(:metadata AS jsonb), :chunk_id) '
+                        f'ON CONFLICT ({PgVectorTableSchemeEnums.ID.value}) DO UPDATE SET '
+                        f'{PgVectorTableSchemeEnums.TEXT.value} = EXCLUDED.{PgVectorTableSchemeEnums.TEXT.value}, '
+                        f'{PgVectorTableSchemeEnums.VECTOR.value} = EXCLUDED.{PgVectorTableSchemeEnums.VECTOR.value}, '
+                        f'{PgVectorTableSchemeEnums.METADATA.value} = EXCLUDED.{PgVectorTableSchemeEnums.METADATA.value}'
+                    )
+
                     await session.execute(batch_insert_sql, values)
 
         await self.create_vector_index(collection_name=collection_name)
 
         return True
     
-    async def search_by_vector(self, collection_name: str, vector: list, limit: int):
 
-        is_collection_existed = await self.is_collection_existed(collection_name=collection_name)
-        if not is_collection_existed:
-            self.logger.error(f"Can not search for records in a non-existed collection: {collection_name}")
-            return False
-        
-        vector = "[" + ",".join([ str(v) for v in vector ]) + "]"
+    async def search_by_vector(self, collection_name: str, vector: list,
+                            limit: int = 5, score_threshold: float = None):
+        if not await self.is_collection_existed(collection_name=collection_name):
+            self.logger.error(f"Can not search in a non-existed collection: {collection_name}")
+            return []
+
+        V = PgVectorTableSchemeEnums.VECTOR.value
+        params = {"vector": "[" + ",".join(str(v) for v in vector) + "]", "limit": int(limit)}
+        where = ""
+        if score_threshold is not None:
+            where = "WHERE score >= :threshold"
+            params["threshold"] = float(score_threshold)
+
+        search_sql = sql_text(f'''
+            SELECT * FROM (
+                SELECT {PgVectorTableSchemeEnums.TEXT.value} AS text,
+                    {PgVectorTableSchemeEnums.CHUNK_ID.value} AS chunk_id,
+                    {PgVectorTableSchemeEnums.METADATA.value} AS metadata,
+                    1 - ({V} <=> CAST(CAST(:vector AS text) AS vector)) AS score
+                FROM {collection_name}
+                ORDER BY {V} <=> CAST(CAST(:vector AS text) AS vector)
+                LIMIT :limit
+            ) AS ranked
+            {where}
+            ORDER BY score DESC
+        ''')
+
         async with self.db_client() as session:
-            async with session.begin():
-                search_sql = sql_text(f'SELECT {PgVectorTableSchemeEnums.TEXT.value} as text, {PgVectorTableSchemeEnums.CHUNK_ID.value} as chunk_id,  {PgVectorTableSchemeEnums.METADATA.value} as metadata, 1 - ({PgVectorTableSchemeEnums.VECTOR.value} <=> :vector) as score'
-                                    f' FROM {collection_name}'
-                                    ' ORDER BY score DESC '
-                                    f'LIMIT {limit}'
-                                    )
-                
-                result = await session.execute(search_sql, {"vector": vector})
+            result = await session.execute(search_sql, params)
+            records = result.fetchall()
 
-                records = result.fetchall()
-
-                return [
-                    RetrievedDocument(
-                        text=record.text,
-                        score=record.score,
-                        metadata=record.metadata,
-                        chunk_id=record.chunk_id
-                    )
-                    for record in records
-                ]
+        return [
+            RetrievedDocument(
+                text=r.text, score=float(r.score),
+                metadata=r.metadata or {}, chunk_id=r.chunk_id,
+            )
+            for r in records
+        ]

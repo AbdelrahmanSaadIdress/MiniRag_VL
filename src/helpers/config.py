@@ -37,6 +37,25 @@ class Settings(BaseSettings):
     EMBEDDING_BATCH_SIZE: int = 5
     RETRIEVAL_CONTEXT_MAX_CHARS:int=10000
 
+    # ── retrieval ──
+    RETRIEVAL_SCORE_THRESHOLD: float = 0.0      # 0 = no threshold (was missing, RAGController read it)
+
+    # ── embedding ──
+    EMBEDDING_BATCH_SLEEP_SECONDS: float = 0.0  # set > 0 only if your provider rate-limits you
+
+    # ── chat history ──
+    HISTORY_RECENT_TURNS: int = 2               # turns kept verbatim
+    HISTORY_SUMMARY_MAX_CHARS: int = 1500       # hard cap on the rolling summary
+
+    # ── scope router ──
+    ROUTER_ENABLED: bool = True
+    ROUTER_CONFIDENCE_THRESHOLD: float = 0.6    # below this -> fail open, go to retrieval
+    ROUTER_MAX_OTHER_PROJECTS: int = 10         # how many other descriptions go into the prompt
+
+    # ── semantic cache ──
+    CACHE_ENABLED: bool = True
+    CACHE_SIMILARITY_THRESHOLD: float = 0.95
+
 
     GENERATION_BACKEND:str = "OPENAI"
     EMBEDDING_BACKEND:str = "COHERE"

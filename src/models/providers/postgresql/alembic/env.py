@@ -15,10 +15,18 @@ from alembic import context
 
 # from src.models.providers.postgresql.schemas.base import SQLAlchemyBase
 # from ..schemas import SQLAlchemyBase
-from src.models.providers.postgresql.schemas.base import SQLAlchemyBase
-from src.models.providers.postgresql.schemas import Asset, DataChunk, Project
+import sys
+from pathlib import Path
 
+# env.py -> alembic -> postgresql -> providers -> models -> src
+SRC_DIR = Path(__file__).resolve().parents[4]
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
 
+from models.providers.postgresql.schemas.base import SQLAlchemyBase
+from models.providers.postgresql.schemas import (
+    Asset, DataChunk, Project, ChatSession, ChatQuestion,
+)
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
 config = context.config
@@ -39,6 +47,11 @@ target_metadata = SQLAlchemyBase.metadata
 # my_important_option = config.get_main_option("my_important_option")
 # ... etc.
 
+def include_object(obj, name, type_, reflected, compare_to):
+    # standalone_embedding is managed with raw SQL (pgvector type)
+    if type_ == "column" and name == "standalone_embedding":
+        return False
+    return True
 
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode.
@@ -58,6 +71,7 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
+        include_object=include_object
     )
 
     with context.begin_transaction():
@@ -79,7 +93,8 @@ def run_migrations_online() -> None:
 
     with connectable.connect() as connection:
         context.configure(
-            connection=connection, target_metadata=target_metadata
+            connection=connection, target_metadata=target_metadata,
+            include_object=include_object
         )
 
         with context.begin_transaction():
