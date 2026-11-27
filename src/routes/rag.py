@@ -193,6 +193,7 @@ async def search_index(request: Request, project_id: str, search_request: Search
 
 class AnswerRequest(SearchRequest):
     session_id: Optional[str] = None    # omit to start a new conversation
+    language: Optional[str] = None      # "ar" | "en" | omit = automatic
     debug: Optional[bool] = False       # include full_prompt and chat_history
 
 @rag_router.post("/index/answer/{project_id}")

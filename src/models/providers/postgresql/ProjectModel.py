@@ -26,6 +26,18 @@ class PostgresqlProjectModel(ProjectModelInterface, PostgresqlBaseDataModel):
             await session.refresh(project)
         return project
 
+    async def set_project_language(self, project_id: str, language: str | None) -> Project | None:
+        async with self.db_client() as session:
+            async with session.begin():
+                result = await session.execute(
+                    select(Project).where(Project.project_id == project_id)
+                )
+                project = result.scalar_one_or_none()
+                if project is None:
+                    return None
+                project.project_language = (language or "").strip().lower() or None
+        return project
+
     async def get_project(self, project_id: str) -> Project | None:
         """Return the project with the given project_id, or None."""
         async with self.db_client() as session:

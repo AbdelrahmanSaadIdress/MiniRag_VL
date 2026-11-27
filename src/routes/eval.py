@@ -35,31 +35,26 @@ def _error(code: int, detail: str, signal: str = None):
 async def run_evaluation(request: Request, project_id: str, body: EvalRequest,
                         format: Literal["json", "markdown"] = "json"):
     app, s = request.app, get_settings()
-    print("================")
     if getattr(app, "EvalRunModel", None) is None:
         return _error(501, "Evaluation requires DB_PROVIDER=POSTGRESQL")
     if app.eval_llm_client is None:
         return _error(400, "Set EVAL_LLM_MODEL_ID: the evaluation LLM is not configured")
     if body.num_questions > s.EVAL_MAX_QUESTIONS:
         return _error(400, f"num_questions is limited to {s.EVAL_MAX_QUESTIONS}")
-    print("================")
 
     project_model = await app.ProjectModel.create_instance(db_client=app.db_client)
     project = await project_model.get_project(project_id=project_id)
     if project is None:
         return _error(404, "project not found", ResponseSignal.PROJECT_NOT_FOUND_ERROR.value)
-    print("================")
 
     asset_model = await app.AssetModel.create_instance(db_client=app.db_client)
     asset = await asset_model.get_asset_record_by_id_and_name(
         asset_project_id=project.project_id, asset_name=body.file_id)
     if asset is None:
         return _error(404, "file not found in this project", ResponseSignal.FILE_ID_ERROR.value)
-    print("================")
 
     chunk_model = await app.DataChunkModel.create_instance(db_client=app.db_client)
     run_model = await app.EvalRunModel.create_instance(db_client=app.db_client)
-    print("================")
 
     controller = EvalController(
         rag_controller=RAGController(
@@ -72,11 +67,8 @@ async def run_evaluation(request: Request, project_id: str, body: EvalRequest,
         template_parser=app.template_parser,
         eval_run_cls=app.EvalRun,
     )
-    print("================")
 
     try:
-        print("================")
-
         run = await controller.run(project=project, asset=asset,
                                 num_questions=body.num_questions, top_k=body.top_k,
                                 testset_run_id=body.testset_run_id)
@@ -85,7 +77,6 @@ async def run_evaluation(request: Request, project_id: str, body: EvalRequest,
     except Exception:
         logger.exception("Evaluation failed")
         return _error(500, "Evaluation failed, see the server log")
-    print("================")
 
 
     report = build_report(run)

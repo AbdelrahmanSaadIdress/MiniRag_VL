@@ -245,7 +245,7 @@ class RAGController(BaseController):
                                 score_threshold: Optional[float] = None,
                                 query_vector: Optional[list] = None,
                                 summary: Optional[str] = None,
-                                recent_turns: Optional[list] = None) -> RAGResult:
+                                recent_turns: Optional[list] = None, language: Optional[str] = None) -> RAGResult:
         # 1. retrieve (`query` is the standalone question)
         t0 = time.perf_counter()
         docs = await self.search_vector_db_collection(
@@ -267,19 +267,23 @@ class RAGController(BaseController):
         contexts = [item["text"] for item in items]
 
         # 3. build the prompts
-        system_prompt = self.template_parser.get("rag", "system_prompt", {})
+        system_prompt = self.template_parser.get("rag", "system_prompt", {}, language=language)
         if summary:
-            system_prompt += "\n\n" + self.template_parser.get(
-                "chat", "history_summary_block", {"summary": summary}
+            system_prompt += "\n\n" + self.template_parser.get( 
+                "chat", "history_summary_block", {"summary": summary},
+                language=language
             )
         documents_prompts = "\n".join(
-            self.template_parser.get("rag", "document_prompt", {
+            self.template_parser.get("rag", "document_prompt",
+            {
                 "doc_num": idx + 1,
                 "chunk_text": item["text"],
-            })
+            },
+            language=language
+            )
             for idx, item in enumerate(items)
         )
-        footer_prompt = self.template_parser.get("rag", "footer_prompt", {"query": query})
+        footer_prompt = self.template_parser.get("rag", "footer_prompt", {"query": query}, language=language)
         full_prompt = "\n\n".join([documents_prompts, footer_prompt])
         
         client = self.generation_client

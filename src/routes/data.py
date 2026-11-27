@@ -23,6 +23,7 @@ logger = logging.getLogger("uvicorn.error")
 
 class DescriptionRequest(BaseModel):
     description: str = Field(..., min_length=10, max_length=2000)
+    language: Optional[str] = None      # "en" | "ar"; omit to leave unchanged
 
 
 def _not_supported(request: Request):
@@ -38,17 +39,28 @@ def _not_supported(request: Request):
 async def set_description(request: Request, project_id: str, body: DescriptionRequest):
     if (resp := _not_supported(request)):
         return resp
-    project_model = await request.app.ProjectModel.create_instance(db_client=request.app.db_client)
+    app = request.app
+    project_model = await app.ProjectModel.create_instance(db_client=app.db_client)
+
+    if body.language:
+        allowed = app.template_parser.available_languages()
+        if body.language.strip().lower().split("-")[0] not in allowed:
+            return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST,
+                                content={"detail": f"language must be one of {allowed}"})
+
     project = await project_model.set_project_description(project_id, body.description)
     if project is None:
         return JSONResponse(status_code=status.HTTP_404_NOT_FOUND,
                             content={"signal": ResponseSignal.PROJECT_NOT_FOUND_ERROR.value})
+    if body.language:
+        project = await project_model.set_project_language(project_id, body.language)
+
     return {
         "signal": ResponseSignal.PROJECT_DESCRIPTION_UPDATED.value,
         "project_id": project.project_id,
         "description": project.project_description,
+        "language": project.project_language,
     }
-
 
 async def _sample_chunks(chunk_model, project_id: str, k: int = 12) -> list:
     """Chunks spread over the start, middle and end of the project."""

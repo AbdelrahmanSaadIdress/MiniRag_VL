@@ -54,7 +54,7 @@ class ChatController(BaseController):
         self.embedding_client = embedding_client
         self.chat_question_cls = chat_question_cls
 
-    async def answer(self, project, question: str, session_uuid: Optional[str] = None,
+    async def answer(self, project, question: str, language: Optional[str] = None, session_uuid: Optional[str] = None,
                     limit: int = 5, score_threshold: Optional[float] = None) -> ChatResult:
         s = self.app_settings
 
@@ -67,6 +67,11 @@ class ChatController(BaseController):
                 return ChatResult(status=ChatStatus.SESSION_PROJECT_MISMATCH)
         else:
             session = await self.session_model.create_session(project.project_id)
+
+        lang = self.rag.template_parser.resolve(
+            requested=language, text=question,
+            project_language=project.project_language,
+        )
 
         base = dict(session_uuid=str(session.session_uuid), session_pk=session.id)
 
@@ -84,7 +89,7 @@ class ChatController(BaseController):
         decision = await self.router.decide(
             project=project, question=question, summary=ctx.summary,
             recent_turns_text=self.history.format_turns(ctx.turns),
-            other_projects=others,
+            other_projects=others, language=lang
         )
         if decision.route != RouteEnum.IN_SCOPE:
             await self._save(session, project, question, decision,
@@ -138,7 +143,7 @@ class ChatController(BaseController):
         rag = await self.rag.answer_rag_question(
             project=project, query=standalone, limit=limit,
             score_threshold=score_threshold, query_vector=vector,
-            summary=ctx.summary, recent_turns=ctx.turns,
+            summary=ctx.summary, recent_turns=ctx.turns, language=lang
         )
 
         if rag.status == RAGStatus.OK:

@@ -15,6 +15,8 @@ class Project(SQLAlchemyBase):
     # what this project's documents cover; used by the scope router
     project_description = Column(Text, nullable=True)
 
+    project_language = Column(String, nullable=True)   # "en" | "ar" | None = automatic
+
     # bumped on every re-process / re-index; invalidates the semantic cache
     index_version = Column(Integer, nullable=False, default=1, server_default="1")
 

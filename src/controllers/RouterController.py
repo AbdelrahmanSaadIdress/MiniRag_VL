@@ -81,7 +81,7 @@ class RouterController(BaseController):
         self.template_parser = template_parser
 
     async def decide(self, project, question: str, summary: Optional[str],
-                    recent_turns_text: str, other_projects: list) -> RouteDecision:
+                    recent_turns_text: str, other_projects: list, language: Optional[str] = None) -> RouteDecision:
         passthrough = RouteDecision(standalone_question=question)
 
         if not self.app_settings.ROUTER_ENABLED:
@@ -98,7 +98,7 @@ class RouterController(BaseController):
             for p in other_projects
         ) or "(none)"
 
-        system_prompt = self.template_parser.get("chat", "router_system_prompt", {})
+        system_prompt = self.template_parser.get("chat", "router_system_prompt", {}, language=language)
 
         user_prompt = self.template_parser.get("chat", "router_user_prompt", {
             "current_description": description or "(no description available)",
@@ -106,7 +106,7 @@ class RouterController(BaseController):
             "summary": summary or "(none)",
             "recent_turns": recent_turns_text or "(none)",
             "question": question,
-        })
+        }, language=language)
         try:
             raw = await asyncio.to_thread(
                 self.generation_client.generate_text,

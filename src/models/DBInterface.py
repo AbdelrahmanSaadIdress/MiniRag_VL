@@ -17,6 +17,9 @@ class ProjectModelInterface(BaseDataModelInterface):
     async def set_project_description(self, project_id: str, description: str):
         return None
 
+    async def set_project_language(self, project_id: str, language):
+        return None
+
     async def bump_index_version(self, project_id: str):
         return None
 
