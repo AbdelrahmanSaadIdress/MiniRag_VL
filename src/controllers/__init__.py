@@ -5,3 +5,4 @@ from .RAGController import RAGController
 from .RouterController import RouterController
 from .HistoryController import HistoryController
 from .ChatController import ChatController
+from .EvalController import EvalController, EvalError

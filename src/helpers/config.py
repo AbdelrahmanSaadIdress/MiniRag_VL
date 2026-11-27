@@ -56,6 +56,13 @@ class Settings(BaseSettings):
     CACHE_ENABLED: bool = True
     CACHE_SIMILARITY_THRESHOLD: float = 0.95
 
+    # ── evaluation ──
+    EVAL_LLM_MODEL_ID: str = ""          # testset writer + ragas judge. MUST differ from the RAG models
+    EVAL_LLM_API_KEY: str = ""           # empty = reuse OPENAI_API_KEY
+    EVAL_LLM_API_URL: str = ""           # empty = reuse OPENAI_API_URL
+    EVAL_MAX_QUESTIONS: int = 50
+    EVAL_MIN_CHUNK_CHARS: int = 300      # shorter chunks are not used as question sources
+    EVAL_CONCURRENCY: int = 4            # parallel calls to the eval LLM
 
     GENERATION_BACKEND:str = "OPENAI"
     EMBEDDING_BACKEND:str = "COHERE"

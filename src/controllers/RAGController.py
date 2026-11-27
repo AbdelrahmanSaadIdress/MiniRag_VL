@@ -10,6 +10,7 @@ from typing import List, Optional
 from .BaseController import BaseController
 from stores.llm.LLMEnums import DocumentTypeEnum
 from chunking.utils import pick_ancestor_id
+from utils.metrices import RAG_STAGE_LATENCY
 
 logger = logging.getLogger("uvicorn")
 
@@ -28,7 +29,9 @@ class RAGResult:
     sources: List[dict] = field(default_factory=list)
     full_prompt: Optional[str] = None
     chat_history: Optional[list] = None
-
+    contexts: List[str] = field(default_factory=list)   # the texts the LLM actually saw
+    retrieval_ms: float = 0.0                           # embedding + vector search
+    generation_ms: float = 0.0                          # LLM call only
 
 class RAGController(BaseController):
     """Indexing + retrieval + answering.
@@ -244,10 +247,14 @@ class RAGController(BaseController):
                                 summary: Optional[str] = None,
                                 recent_turns: Optional[list] = None) -> RAGResult:
         # 1. retrieve (`query` is the standalone question)
+        t0 = time.perf_counter()
         docs = await self.search_vector_db_collection(
             project=project, text=query, limit=limit,
             score_threshold=score_threshold, query_vector=query_vector,
         )
+        retrieval_ms = (time.perf_counter() - t0) * 1000
+        RAG_STAGE_LATENCY.labels(stage="retrieval").observe(retrieval_ms / 1000)
+        
         if docs is None:
             return RAGResult(status=RAGStatus.SEARCH_FAILED)
         if not docs:
@@ -257,6 +264,7 @@ class RAGController(BaseController):
         items = self._build_context(docs)
         if not items:
             return RAGResult(status=RAGStatus.NO_CONTEXT)
+        contexts = [item["text"] for item in items]
 
         # 3. build the prompts
         system_prompt = self.template_parser.get("rag", "system_prompt", {})
@@ -286,6 +294,7 @@ class RAGController(BaseController):
                     message=turn.response_text, role=client.enums.ASSISTANT.value))
 
         # 4. generate (pass a copy: providers append to the list they receive)
+        t1 = time.perf_counter()
         try:
             answer = await asyncio.to_thread(
                 client.generate_text,
@@ -295,15 +304,13 @@ class RAGController(BaseController):
         except Exception:
             logger.exception("Answer generation failed")
             answer = None
+        generation_ms = (time.perf_counter() - t1) * 1000
+        RAG_STAGE_LATENCY.labels(stage="generation").observe(generation_ms / 1000)
 
         sources = [{"document": i + 1, **item["source"]} for i, item in enumerate(items)]
+        common = dict(sources=sources, full_prompt=full_prompt, chat_history=chat_history,
+                    contexts=contexts, retrieval_ms=retrieval_ms, generation_ms=generation_ms)
 
         if not answer:
-            return RAGResult(
-                status=RAGStatus.GENERATION_FAILED, sources=sources,
-                full_prompt=full_prompt, chat_history=chat_history,
-            )
-        return RAGResult(
-            status=RAGStatus.OK, answer=answer, sources=sources,
-            full_prompt=full_prompt, chat_history=chat_history,
-        )
+            return RAGResult(status=RAGStatus.GENERATION_FAILED, **common)
+        return RAGResult(status=RAGStatus.OK, answer=answer, **common)

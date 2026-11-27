@@ -1,7 +1,7 @@
 from sqlalchemy import select, func, delete
 
 from .BaseDataModel import PostgresqlBaseDataModel
-from .schemas import Asset, DataChunk
+from .schemas import Asset, DataChunk, EvalRun
 
 from ...DBInterface import AssetModelInterface
 
@@ -74,6 +74,9 @@ class PostgresqlAssetModel(AssetModelInterface, PostgresqlBaseDataModel):
 
         async with self.db_client() as session:
             async with session.begin():
+                await session.execute(
+                    delete(EvalRun).where(EvalRun.eval_asset_id == asset_pk)
+                )
                 await session.execute(
                     delete(DataChunk).where(DataChunk.chunk_asset_id == asset_pk)
                 )

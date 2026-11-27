@@ -4,3 +4,4 @@ from .ChunkModel import PostgresqlDataChunkModel
 from .AssetModel import PostgresqlAssetModel
 from .ChatSessionModel import PostgresqlChatSessionModel
 from .ChatQuestionModel import PostgresqlChatQuestionModel
+from .EvalRunModel import PostgresqlEvalRunModel

@@ -11,6 +11,7 @@ from helpers import get_settings
 from routes.welcome import welcome_router
 from routes.data import data_router
 from routes.rag import rag_router
+from routes.eval import eval_router
 
 from stores.storage.StorageProviderFactory import StorageProviderFactory
 
@@ -39,7 +40,7 @@ async def lifespan(app: FastAPI):
     app.db_provider_factory = DBProviderFactory(app_settings)
     app.db_client, app.ProjectModel, app.DataChunkModel, app.AssetModel, app.Project, app.DataChunk, app.Asset = app.db_provider_factory.create(provider=app_settings.DB_PROVIDER)
     app.SessionModel, app.QuestionModel, app.ChatSession, app.ChatQuestion = app.db_provider_factory.create_chat_models(provider=app_settings.DB_PROVIDER)
-
+    app.EvalRunModel, app.EvalRun = app.db_provider_factory.create_eval_models(provider=app_settings.DB_PROVIDER)
 
     llm_provider_factory = LLMProviderFactory(app_settings)
     vectordb_provider_factory = VectorDBProviderFactory(app_settings)
@@ -74,6 +75,14 @@ async def lifespan(app: FastAPI):
     app.embedding_client = llm_provider_factory.create(provider=app_settings.EMBEDDING_BACKEND)
     app.embedding_client.set_embedding_model(model_id=app_settings.EMBEDDING_MODEL_ID,
                                             embedding_size=app_settings.EMBEDDING_MODEL_SIZE)
+
+    # Eval generation client
+    app.eval_llm_client = llm_provider_factory.create(
+        provider=app_settings.GENERATION_BACKEND,
+        default_generation_max_output_tokens=2000,
+        default_generation_temperature=0.0
+        )
+    app.eval_llm_client.set_generation_model(model_id = app_settings.EVAL_LLM_MODEL_ID)
     
     # vector db client
     app.vectordb_client = vectordb_provider_factory.create(
@@ -101,3 +110,4 @@ setup_metrics(app)
 app.include_router(welcome_router)
 app.include_router(data_router)
 app.include_router(rag_router)
+app.include_router(eval_router)

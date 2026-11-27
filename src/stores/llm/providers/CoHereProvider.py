@@ -14,10 +14,11 @@ class CohereProvider(LLMInterface):
     
         self.api_key = api_key
 
-        self.default_input_max_characters = default_input_max_characters
-        self.default_generation_max_output_tokens = default_generation_max_output_tokens
-        self.default_generation_temperature = default_generation_temperature
-
+        self.default_input_max_characters = default_input_max_characters or 20000
+        self.default_generation_max_output_tokens = default_generation_max_output_tokens or 700
+        self.default_generation_temperature = (
+            0.1 if default_generation_temperature is None else default_generation_temperature)
+        
         self.generation_model_id = None
 
         self.embedding_model_id = None
@@ -49,11 +50,12 @@ class CohereProvider(LLMInterface):
 
         # copy so the caller's list isn't mutated
         chat_history = [] if chat_history is None else list(chat_history)
-        max_output_tokens = max_output_tokens if max_output_tokens else self.default_generation_max_output_tokens
+        max_output_tokens = max_output_tokens or self.default_generation_max_output_tokens or 700
+        max_output_tokens = min(int(max_output_tokens), 8192)   # Cohere hard limit
         temperature = temperature if temperature is not None else self.default_generation_temperature
 
         if images:
-            content = [{"type": "text", "text": self.process_message(message)}]
+            content = [{"type": "text", "text": message}]
             for raw in images:
                 b64 = base64.b64encode(raw).decode()
                 content.append({"type": "image_url",
@@ -61,7 +63,7 @@ class CohereProvider(LLMInterface):
             chat_history.append({"role": CoHereEnums.USER.value, "content": content})
         else:
             chat_history.append(
-                self.construct_prompt(message=self.process_message(message),
+                self.construct_prompt(message=message,
                                     role=CoHereEnums.USER.value)
             )
 
@@ -93,7 +95,7 @@ class CohereProvider(LLMInterface):
 
         response = self.client.embed(
             model = self.embedding_model_id,
-            texts = [self.process_message(text)],
+            texts = [text],
             input_type = input_type,
             embedding_types=['float'],
         )

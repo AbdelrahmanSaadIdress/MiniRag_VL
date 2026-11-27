@@ -14,6 +14,8 @@ from models.enums import ResponseSignal, RouteEnum
 from helpers import get_settings, Settings
 from models.enums import ResponseSignal
 
+from utils.metrices import RAG_ANSWERS
+
 logger = logging.getLogger("uvicorn.error")
 
 rag_router = APIRouter(
@@ -227,6 +229,11 @@ async def answer_rag(request: Request, project_id: str, answer_request: AnswerRe
     if result.status == ChatStatus.SESSION_PROJECT_MISMATCH:
         return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST,
                             content={"signal": ResponseSignal.SESSION_PROJECT_MISMATCH.value})
+
+    RAG_ANSWERS.labels(
+        answer_source=result.answer_source or "failed",
+        route=result.route.value if result.route else "none",
+    ).inc()
 
     # fold old turns into the summary AFTER the response is sent
     if result.needs_summary and result.session_pk is not None:

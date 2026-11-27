@@ -26,6 +26,14 @@ class DBProviderFactory:
         logger.warning("Chat history is only implemented for PostgreSQL")
         return None, None, None, None
 
+    def create_eval_models(self, provider: str):
+        """(EvalRunModel, EvalRun), or (None, None) when not implemented for the provider."""
+        if provider == DBEnums.POSTGRESQL.value:
+            from .providers.postgresql import PostgresqlEvalRunModel
+            from .providers.postgresql.schemas import EvalRun
+            return PostgresqlEvalRunModel, EvalRun
+        return None, None
+
     def create(self, provider: str):
         if provider == DBEnums.POSTGRESQL.value:
             logger.info("Creating PostgreSQL provider")
