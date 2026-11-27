@@ -235,7 +235,7 @@ class EvalController(BaseController):
     async def _generate_one(self, chunk, question_type: str) -> Optional[dict]:
         passage = (chunk.chunk_text or "").strip()[:3500]
         prompt = self.template_parser.get("evaluation", "testset_prompt",
-                                        {"question_type": question_type, "passage": passage})
+                                        {"question_type": question_type, "passage": passage}, language='en')
         try:
             raw = await asyncio.to_thread(
                 self.llm.generate_text, message=prompt, chat_history=[],
