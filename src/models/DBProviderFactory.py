@@ -16,22 +16,25 @@ class DBProviderFactory:
         self.db_engine = None
 
     def create_chat_models(self, provider: str):
-        """(SessionModel, QuestionModel, ChatSession, ChatQuestion), or Nones when
-        chat history is not implemented for the provider. Call after create()."""
         if provider == DBEnums.POSTGRESQL.value:
             from .providers.postgresql import PostgresqlChatSessionModel, PostgresqlChatQuestionModel
             from .providers.postgresql.schemas import ChatSession, ChatQuestion
             return PostgresqlChatSessionModel, PostgresqlChatQuestionModel, ChatSession, ChatQuestion
-
-        logger.warning("Chat history is only implemented for PostgreSQL")
+        if provider == DBEnums.MONGODB.value:
+            from .providers.mongo import MongoChatSessionModel, MongoChatQuestionModel
+            from .providers.mongo.schemas import ChatSession, ChatQuestion
+            return MongoChatSessionModel, MongoChatQuestionModel, ChatSession, ChatQuestion
         return None, None, None, None
 
     def create_eval_models(self, provider: str):
-        """(EvalRunModel, EvalRun), or (None, None) when not implemented for the provider."""
         if provider == DBEnums.POSTGRESQL.value:
             from .providers.postgresql import PostgresqlEvalRunModel
             from .providers.postgresql.schemas import EvalRun
             return PostgresqlEvalRunModel, EvalRun
+        if provider == DBEnums.MONGODB.value:
+            from .providers.mongo import MongoEvalRunModel
+            from .providers.mongo.schemas import EvalRun
+            return MongoEvalRunModel, EvalRun
         return None, None
 
     def create(self, provider: str):

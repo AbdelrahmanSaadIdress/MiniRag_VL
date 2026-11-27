@@ -120,7 +120,9 @@ class RAGController(BaseController):
 
         texts = [c.chunk_text for c in chunks]
         metadata = [self._payload_metadata(c, parent_texts, parent_levels_up) for c in chunks]
-        chunk_ids = chunks_ids
+        # chunk_ids = chunks_ids
+        chunk_ids = ([i if isinstance(i, int) else str(i) for i in chunks_ids]
+                     if chunks_ids else [None] * len(chunks))
         record_ids = [self._record_id(project, c) for c in chunks]
 
         # 1. embed FIRST: if this fails, an existing collection is left untouched

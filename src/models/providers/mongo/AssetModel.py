@@ -5,6 +5,12 @@ from bson.objectid import ObjectId
 
 from ...DBInterface import AssetModelInterface
 
+def _oid(value):
+    try:
+        return value if isinstance(value, ObjectId) else ObjectId(str(value))
+    except Exception:
+        return None
+
 class MongoAssetModel(AssetModelInterface, MongoBaseDataModel):
     def __init__(self, db_client):
         super().__init__(db_client)
@@ -36,19 +42,25 @@ class MongoAssetModel(AssetModelInterface, MongoBaseDataModel):
         asset.id = result.inserted_id
         return asset
 
-    async def get_asset(self, asset_id: str) -> Asset | None:
-        """Return the asset with the given asset_id, or None."""
-        record = await self.collection.find_one({"id": ObjectId(asset_id)})
-        if record is None:
+    async def get_asset(self, asset_id) -> Asset | None:
+        oid = _oid(asset_id)
+        if oid is None:
             return None
-        return Asset(**record)
+        record = await self.collection.find_one({"_id": oid})
+        return Asset(**record) if record else None
 
-    async def get_asset_or_create_one(self, asset_id: str) -> Asset:
-        """Return the existing asset, or create it if it doesn't exist."""
-        asset = await self.get_asset(asset_id)
-        if asset is None:
-            asset = await self.create_asset(Asset(asset_id=asset_id))
-        return asset
+    async def get_asset_or_create_one(self, asset_id) -> Asset | None:
+        return await self.get_asset(asset_id)      # an asset cannot be created from an id alone
+
+    async def delete_asset(self, asset_id) -> bool:
+        oid = _oid(asset_id)
+        if oid is None:
+            return False
+        chunks = self.db_client[DataBaseEnum.COLLECTION_CHUNK_NAME.value]
+        await chunks.delete_many({"chunk_asset_id": oid})
+        await self.db_client["eval_runs"].delete_many({"eval_asset_id": oid})
+        result = await self.collection.delete_one({"_id": oid})
+        return result.deleted_count > 0
 
     async def get_all_assets(self, page: int = 1, page_size: int = 10):
         """Return (assets, total_pages) using simple pagination."""
@@ -71,18 +83,12 @@ class MongoAssetModel(AssetModelInterface, MongoBaseDataModel):
         return result.deleted_count > 0
 
     async def get_all_project_assets(self, asset_project_id: str, asset_type: str):
-        """Return all assets for a given project and asset type."""
-        documents  = await self.collection.find(
-            {"asset_project_id": ObjectId(asset_project_id), "asset_type": asset_type}
-        ).to_list(length=None)
-
-        return [Asset(**document) for document in documents]
+        docs = await self.collection.find(
+            {"asset_project_id": asset_project_id, "asset_type": asset_type}
+        ).sort("_id", 1).to_list(length=None)
+        return [Asset(**d) for d in docs]
 
     async def get_asset_record_by_id_and_name(self, asset_project_id: str, asset_name: str):
-        """Return the asset record for a given project and asset name."""
         record = await self.collection.find_one(
-            {"asset_project_id": ObjectId(asset_project_id), "asset_name": asset_name}
-        )
-        if record is None:
-            return None
-        return Asset(**record)
+            {"asset_project_id": asset_project_id, "asset_name": asset_name})
+        return Asset(**record) if record else None
