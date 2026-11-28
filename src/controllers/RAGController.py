@@ -68,6 +68,7 @@ class RAGController(BaseController):
     def _payload_metadata(chunk, parent_texts: dict, levels_up: int) -> dict:
         """Chunk metadata + the parent's text (hierarchical chunking)."""
         meta = dict(chunk.chunk_metadata or {})
+        meta["asset_id"] = chunk.chunk_asset_id
         parent_id = pick_ancestor_id(meta, levels_up)
         if parent_id and parent_texts.get(parent_id):
             meta["parent_text"] = parent_texts[parent_id]
@@ -320,3 +321,21 @@ class RAGController(BaseController):
         if not answer:
             return RAGResult(status=RAGStatus.GENERATION_FAILED, **common)
         return RAGResult(status=RAGStatus.OK, answer=answer, **common)
+
+
+    async def delete_asset_vectors(self, project, asset_id, chunk_model):
+        collection = self._collection(project)
+        ids, page = [], 1
+        while True:
+            rows, total = await chunk_model.get_asset_chunks(asset_id=asset_id, page_no=page, page_size=200)
+            if not rows:
+                break
+            ids.extend(rows)
+            if page >= total:
+                break
+            page += 1
+        if self.vectordb_client.__class__.__name__ == "QdrantDBProvider":
+            keys = [self._record_id(project, c) for c in ids]
+        else:
+            keys = [c.id for c in ids]
+        return await self.vectordb_client.delete_by_chunk_ids(collection, keys)

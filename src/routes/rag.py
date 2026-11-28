@@ -65,6 +65,7 @@ async def _load_parent_texts(chunk_model, project_id, leaves, levels_up: int) ->
 # ───────────────────────────── index / push ─────────────────────────────
 
 class PushRequest(BaseModel):
+    file_id: Optional[str] = None      # asset name returned by /data; omit = whole project
     do_reset: Optional[int] = 0
 
 
@@ -85,36 +86,54 @@ async def index_project(request: Request, project_id: str, push_request: PushReq
             content={"signal": ResponseSignal.PROJECT_NOT_FOUND_ERROR.value},
         )
 
+    # ── resolve the file (same behaviour as /process) ──
+    asset_record = None
+    if push_request.file_id:
+        asset_model = await request.app.AssetModel.create_instance(
+            db_client=request.app.db_client
+        )
+        asset_record = await asset_model.get_asset_record_by_id_and_name(
+            asset_project_id=project.project_id,
+            asset_name=push_request.file_id,
+        )
+        if asset_record is None:
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={"signal": ResponseSignal.FILE_ID_ERROR.value},
+            )
+
     rag_controller = _build_controller(request)
     levels_up = app_settings.RETRIEVAL_PARENT_LEVELS_UP
 
-    if push_request.do_reset:                      # reset ONCE, before the loop
-        await rag_controller.reset_vector_db_collection(project=project)
+    # ── reset ──
+    if push_request.do_reset:
+        if asset_record:
+            await rag_controller.delete_asset_vectors(project=project, asset_id=asset_record.id, chunk_model=chunk_model)
+        else:
+            await rag_controller.reset_vector_db_collection(project=project)
+
+    # ── page through the right chunks ──
+    def fetch(page_no):
+        if asset_record:
+            return chunk_model.get_asset_chunks(asset_id=asset_record.id, page_no=page_no)
+        return chunk_model.get_project_chunks(project_id=project.project_id, page_no=page_no)
 
     page_no, inserted = 1, 0
     while True:
-        page_chunks, _ = await chunk_model.get_project_chunks(
-            project_id=project.project_id, page_no=page_no
-        )
+        page_chunks, _ = await fetch(page_no)
         if not page_chunks:
             break
         page_no += 1
 
-        # embed leaves only; chunks from non-hierarchical strategies count as leaves
         leaves = [c for c in page_chunks if (c.chunk_metadata or {}).get("is_leaf", True)]
-        chunk_ids = [ c.id for c in page_chunks if (c.chunk_metadata or {}).get("is_leaf", True)]
         if not leaves:
             continue
+        chunk_ids = [c.id for c in leaves]
 
         parent_texts = await _load_parent_texts(chunk_model, project.project_id, leaves, levels_up)
-        # vector ids are derived from the chunks, so re-pushing never collides
         is_inserted = await rag_controller.index_into_vector_db(
-            project=project,
-            chunks=leaves,
-            chunks_ids=chunk_ids,
-            do_reset=False,
-            parent_texts=parent_texts,
-            parent_levels_up=levels_up,
+            project=project, chunks=leaves, chunks_ids=chunk_ids,
+            do_reset=False, parent_texts=parent_texts, parent_levels_up=levels_up,
         )
         if not is_inserted:
             return JSONResponse(
@@ -123,12 +142,12 @@ async def index_project(request: Request, project_id: str, push_request: PushReq
             )
         inserted += len(leaves)
 
-    await project_model.bump_index_version(project.project_id)   # invalidates the semantic cache
+    await project_model.bump_index_version(project.project_id)
     return JSONResponse(content={
         "signal": ResponseSignal.INSERT_INTO_VECTORDB_SUCCESS.value,
         "inserted_items_count": inserted,
+        "file_id": push_request.file_id,
     })
-
 
 # ───────────────────────────── index info ─────────────────────────────
 

@@ -193,3 +193,13 @@ class QdrantDBProvider(VectorDBInterface):
             )
             for point in response.points
         ]
+
+    async def delete_by_chunk_ids(self, collection_name: str, chunk_ids: list) -> int:
+        if not chunk_ids or not await self.is_collection_existed(collection_name):
+            return 0
+        await self._require_client().delete(
+            collection_name=collection_name,
+            points_selector=models.PointIdsList(points=chunk_ids),
+            wait=True,
+        )
+        return len(chunk_ids)

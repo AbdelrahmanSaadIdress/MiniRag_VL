@@ -25,7 +25,7 @@ if str(SRC_DIR) not in sys.path:
 
 from models.providers.postgresql.schemas.base import SQLAlchemyBase
 from models.providers.postgresql.schemas import (
-    Asset, DataChunk, Project, ChatSession, ChatQuestion, EvalRun
+    Asset, DataChunk, Project, ChatSession, ChatQuestion, EvalRun, CeleryTaskExecution
 )
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.

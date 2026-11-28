@@ -12,6 +12,7 @@ from routes.welcome import welcome_router
 from routes.data import data_router
 from routes.rag import rag_router
 from routes.eval import eval_router
+from routes.tasks_triggers import triggers_router
 
 from stores.storage.StorageProviderFactory import StorageProviderFactory
 
@@ -101,7 +102,6 @@ async def lifespan(app: FastAPI):
     await app.storage_client.disconnect()
     await app.db_provider_factory.close()
     await app.vectordb_client.disconnect()
-    await app.storage_client.disconnect()
 
 
 app = FastAPI(lifespan=lifespan)
@@ -111,3 +111,5 @@ app.include_router(welcome_router)
 app.include_router(data_router)
 app.include_router(rag_router)
 app.include_router(eval_router)
+app.include_router(triggers_router)
+

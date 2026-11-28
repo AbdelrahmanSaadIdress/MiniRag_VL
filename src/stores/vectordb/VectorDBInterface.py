@@ -51,6 +51,9 @@ class VectorDBInterface(ABC):
         ...
 
     @abstractmethod
+    async def delete_by_chunk_ids(self, collection_name: str, chunk_ids: list) -> int: ...
+
+    @abstractmethod
     async def search_by_vector(self, collection_name: str, vector: list,
                             limit: int = 5,
                             score_threshold: Optional[float] = None
