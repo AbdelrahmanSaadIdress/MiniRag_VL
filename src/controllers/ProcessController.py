@@ -6,7 +6,8 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from models.enums import ProcessingEnum
 from .BaseController import BaseController
-from loading import Unstructured
+from loading import Unstructured, VideoLoader
+
 
 
 class ProcessController(BaseController):
@@ -26,6 +27,8 @@ class ProcessController(BaseController):
             if pdf_handling_startegy == "Unstructured":
                 return Unstructured(file_path, project_id, file_id, summarize_image, self.storage_client)
             return PyMuPDFLoader(file_path)
+        if file_ext == ProcessingEnum.VID.value:
+            return VideoLoader(file_path)
         if file_ext == ProcessingEnum.MD.value:
             return TextLoader(file_path, encoding="utf-8")
         return None
