@@ -19,6 +19,7 @@ from stores.storage.StorageProviderFactory import StorageProviderFactory
 from models.DBProviderFactory import DBProviderFactory
 from stores.llm.LLMProviderFactory import LLMProviderFactory
 from stores.vectordb.VectorDBProviderFactory import VectorDBProviderFactory
+from stores.graphdb import GraphDBProviderFactory
 from stores.llm.templates import TemplateParser
 
 from utils.metrices import setup_metrics
@@ -45,6 +46,11 @@ async def lifespan(app: FastAPI):
 
     llm_provider_factory = LLMProviderFactory(app_settings)
     vectordb_provider_factory = VectorDBProviderFactory(app_settings)
+    # graph db client (optional)
+    app.graph_client = None
+    if app_settings.GRAPH_ENABLED:
+        app.graph_client = GraphDBProviderFactory(app_settings).create()
+        await app.graph_client.connect()
 
     # Chunking generation client
     app.chunking_generation_client = llm_provider_factory.create(
@@ -102,6 +108,8 @@ async def lifespan(app: FastAPI):
     await app.storage_client.disconnect()
     await app.db_provider_factory.close()
     await app.vectordb_client.disconnect()
+    if app.graph_client is not None:
+        await app.graph_client.disconnect()
 
 
 app = FastAPI(lifespan=lifespan)

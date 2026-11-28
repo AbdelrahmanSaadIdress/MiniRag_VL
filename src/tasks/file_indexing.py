@@ -9,7 +9,8 @@ from helpers import get_settings, Settings
 from chunking.utils import pick_ancestor_id
 from controllers import RAGController, RouterController, HistoryController, ChatController
 from models.enums import ResponseSignal
-
+from graph import GraphExtractor, index_chunks_into_graph
+from stores.graphdb import GraphDBProviderFactory
 
 
 logger = logging.getLogger(__name__)
@@ -140,6 +141,22 @@ async def _indexing_endpoint_task(task_instance, project_id, file_id, do_reset):
 
         rag_controller = _build_controller(vectordb_client, generation_client, embedding_client, template_parser)
         levels_up = app_settings.RETRIEVAL_PARENT_LEVELS_UP
+        graph_client, extractor = None, None
+        if app_settings.GRAPH_ENABLED:
+            graph_client = GraphDBProviderFactory(app_settings).create()
+            await graph_client.connect()
+            extractor = GraphExtractor(
+                generate_fn=lambda p: chunking_generation_client.generate_text(
+                    message=p, chat_history=[], max_output_tokens=800, temperature=0.0),
+                template_parser=template_parser,
+                max_chars=app_settings.GRAPH_EXTRACTION_MAX_CHARS,
+            )
+
+        rag_controller = RAGController(
+            vectordb_client=vectordb_client, generation_client=generation_client,
+            embedding_client=embedding_client, template_parser=template_parser,
+            graph_client=graph_client,
+        )
         
         # ── reset ──
         if do_reset:
@@ -173,6 +190,11 @@ async def _indexing_endpoint_task(task_instance, project_id, file_id, do_reset):
             if not is_inserted:
                 raise Exception(f"{ResponseSignal.INSERT_INTO_VECTORDB_ERROR.value}")
             inserted += len(leaves)
+            if graph_client is not None:
+                await index_chunks_into_graph(
+                    graph_client, extractor, project.project_id, leaves,
+                    app_settings.GRAPH_EXTRACTION_MAX_WORKERS,
+                )
         
         await project_model.bump_index_version(project.project_id)
 
@@ -202,5 +224,7 @@ async def _indexing_endpoint_task(task_instance, project_id, file_id, do_reset):
                 await db_provider_factory.close()
             if vectordb_client:
                 await vectordb_client.disconnect()
+            if graph_client:
+                await graph_client.disconnect()
         except Exception as e:
             logger.error(f"Task failed while cleaning: {str(e)}")

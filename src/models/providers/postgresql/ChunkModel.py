@@ -188,3 +188,17 @@ class PostgresqlDataChunkModel(DataChunkModelInterface, PostgresqlBaseDataModel)
                 )
             )
             return result.scalars().all()
+
+    async def get_chunks_by_ids(self, project_id: str, chunk_ids: list):
+        """Chunks of a project by primary key (used to load graph-only hits)."""
+        ids = [i for i in (_to_int(c) for c in chunk_ids) if i is not None]
+        if not ids:
+            return []
+        async with self.db_client() as session:
+            result = await session.execute(
+                select(DataChunk).where(
+                    DataChunk.chunk_project_id == project_id,
+                    DataChunk.id.in_(ids),
+                )
+            )
+            return result.scalars().all()

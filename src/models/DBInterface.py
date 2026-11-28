@@ -66,6 +66,9 @@ class DataChunkModelInterface(BaseDataModelInterface):
     @abstractmethod
     async def get_chunk(self, data_chunk_id: str): ...
 
+    async def get_chunks_by_ids(self, project_id: str, chunk_ids: list):
+        return []
+    
     @abstractmethod
     async def get_chunk_or_create_one(self, data_chunk_id: str): ...
 

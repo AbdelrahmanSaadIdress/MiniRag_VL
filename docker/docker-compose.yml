@@ -130,6 +130,28 @@ services:
   #     - backend
   #   restart: always
   
+  neo4j:
+    image: neo4j:latest
+    container_name: neo4j
+    ports:
+      - "7474:7474" # Browser UI
+      - "7687:7687" # Bolt
+    env_file:
+      - ./env/.env.neo4j
+    volumes:
+      - ./db_data/neo4j_db/data:/data
+      - ./db_data/neo4j_db/logs:/logs
+      - ./db_data/neo4j_db/import:/var/lib/neo4j/import
+      - ./db_data/neo4j_db/plugins:/plugins
+    restart: always
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u $$NEO4J_USER -p $$NEO4J_PASSWORD 'RETURN 1' || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    
+
   mongodb:
     image: mongo:7.0.34-jammy
     container_name: MongoDB

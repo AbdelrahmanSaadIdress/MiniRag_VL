@@ -129,6 +129,22 @@ class Settings(BaseSettings):
     CELERY_WORKER_CONCURRENCY: int = 2
     CELERY_FLOWER_PASSWORD: str = None
 
+    NEO4J_URI: str ="bolt://localhost:7687"
+    NEO4J_USER: str ="neo4j"
+    NEO4J_PASSWORD: str =""
+    NEO4J_DATABASE: str = "neo4j"
+    GRAPH_ENABLED: bool = False
+    GRAPH_MAX_HOPS: int = 2
+    GRAPH_EXTRACTION_MAX_WORKERS: int = 4
+    GRAPH_EXTRACTION_MAX_CHARS: int = 3000
+    GRAPH_SEED_CHUNKS: int = 3            # top vector hits used as graph entry points
+    GRAPH_CANDIDATES: int = 20            # chunks requested from the graph
+
+    # ── fusion ──
+    FUSION_RRF_K: int = 60
+    FUSION_VECTOR_WEIGHT: float = 1.0
+    FUSION_GRAPH_WEIGHT: float = 0.7
+
     class Config:
         env_file = ".env"
 

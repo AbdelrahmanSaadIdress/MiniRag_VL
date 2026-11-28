@@ -13,6 +13,7 @@ from controllers.ChatController import ChatStatus, NO_CONTEXT_MESSAGE
 from models.enums import ResponseSignal, RouteEnum
 from helpers import get_settings, Settings
 from models.enums import ResponseSignal
+from graph import GraphExtractor, index_chunks_into_graph
 
 from utils.metrices import RAG_ANSWERS
 
@@ -24,19 +25,23 @@ rag_router = APIRouter(
 )
 
 
-def _build_controller(request: Request) -> RAGController:
+def _build_controller(request: Request, chunk_model=None) -> RAGController:
     return RAGController(
         vectordb_client=request.app.vectordb_client,
         generation_client=request.app.generation_client,
         embedding_client=request.app.embedding_client,
         template_parser=request.app.template_parser,
+        graph_client=getattr(request.app, "graph_client", None),
+        chunk_model=chunk_model,
     )
 async def _build_chat_controller(request: Request, project_model) -> ChatController:
     app = request.app
     session_model = await app.SessionModel.create_instance(db_client=app.db_client)
     question_model = await app.QuestionModel.create_instance(db_client=app.db_client)
+    chunk_model = await app.DataChunkModel.create_instance(db_client=app.db_client)
+
     return ChatController(
-        rag_controller=_build_controller(request),
+        rag_controller=_build_controller(request, chunk_model),
         router=RouterController(app.generation_client, app.template_parser),
         history=HistoryController(session_model, question_model,
                                 app.generation_client, app.template_parser),
@@ -118,6 +123,13 @@ async def index_project(request: Request, project_id: str, push_request: PushReq
             return chunk_model.get_asset_chunks(asset_id=asset_record.id, page_no=page_no)
         return chunk_model.get_project_chunks(project_id=project.project_id, page_no=page_no)
 
+    extractor = GraphExtractor(
+        generate_fn=lambda p: request.app.chunking_generation_client.generate_text(
+            message=p, chat_history=[], max_output_tokens=800, temperature=0.0),
+        template_parser=request.app.template_parser,
+        max_chars=app_settings.GRAPH_EXTRACTION_MAX_CHARS,
+    )
+
     page_no, inserted = 1, 0
     while True:
         page_chunks, _ = await fetch(page_no)
@@ -141,6 +153,11 @@ async def index_project(request: Request, project_id: str, push_request: PushReq
                 content={"signal": ResponseSignal.INSERT_INTO_VECTORDB_ERROR.value},
             )
         inserted += len(leaves)
+        if app_settings.GRAPH_ENABLED and request.app.graph_client is not None:
+            await index_chunks_into_graph(
+                request.app.graph_client, extractor, project.project_id,
+                leaves, app_settings.GRAPH_EXTRACTION_MAX_WORKERS,
+            )
 
     await project_model.bump_index_version(project.project_id)
     return JSONResponse(content={
