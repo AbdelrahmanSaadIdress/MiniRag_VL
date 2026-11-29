@@ -221,6 +221,5 @@ __marimo__/
 
 README.md
 assets/
-requirements.txt
 models/providers/postgresql/versions
 models/providers/postgresql/alembic.ini
